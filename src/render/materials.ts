@@ -93,6 +93,36 @@ export function getMaterial(key: SurfaceKey): THREE.Material {
 }
 
 /**
+ * A surface as a standard (PBR) material, for what moves and so is drawn live over Nikolai Graphics' bake — a turning
+ * wheel, a pipe shaking on its brackets: lit as the enemies and the shells are (through the shader chunks it patches into
+ * a standard material for all it does not bake), with the surface's own colour, maps and glow. In the level's Phong
+ * material such a thing read flat and dark against the baked room round it (2026-12-03 the user: "the pipe actually
+ * not in line with the Nikolai shader"). One a surface, shared.
+ */
+const liveCache = new Map<SurfaceKey, THREE.MeshStandardMaterial>()
+export function getLiveMaterial(key: SurfaceKey): THREE.MeshStandardMaterial {
+  const hit = liveCache.get(key)
+  if (hit) return hit
+  const src = getMaterial(key) as THREE.MeshPhongMaterial
+  const look = SURFACE_LOOKS[key]
+  const m = new THREE.MeshStandardMaterial({
+    color: src.color.clone(),
+    map: src.map,
+    normalMap: src.normalMap,
+    roughness: Math.min(0.92, Math.max(0.35, 1 - look.shininess / 40)),
+    metalness: key === 'metal' ? 0.45 : key === 'dark' || key === 'grate' ? 0.3 : 0.08,
+  })
+  if (src.normalMap) m.normalScale.copy(src.normalScale)
+  if (look.emissive !== undefined) {
+    m.emissive = new THREE.Color(look.emissive)
+    m.emissiveIntensity = look.emissiveIntensity ?? 1
+    m.emissiveMap = src.emissiveMap
+  }
+  liveCache.set(key, m)
+  return m
+}
+
+/**
  * Creep the lava texture so the melt looks like it is moving.
  *
  * Offsetting the shared texture is the whole trick: every lava surface in the level

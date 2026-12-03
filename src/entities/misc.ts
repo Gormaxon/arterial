@@ -11,6 +11,8 @@ import { round } from './brush'
 import type { PointSource } from '../engine/lightpool'
 
 const _facing = new THREE.Vector3()
+/** Your middle, for a trigger: over your feet by this. */
+const _mid = new THREE.Vector3()
 
 /** Where the player starts. `rot.y` is the facing yaw in degrees. */
 export class SpawnPoint extends Entity {
@@ -135,7 +137,11 @@ export class TriggerVolume extends Entity {
     const p = this.object.position
     this.aabb.min.set(p.x - this.size.x / 2, p.y - this.size.y / 2, p.z - this.size.z / 2)
     this.aabb.max.set(p.x + this.size.x / 2, p.y + this.size.y / 2, p.z + this.size.z / 2)
-    const now = this.aabb.containsPoint(this.world.playerPosition)
+    // Your feet or your middle (2026-12-03 the user: "I have to jump and at very specific timing hit E otherwise it
+    // doesn't appear" — a volume whose floor sat a hand over the deck took you only in the air).
+    const feet = this.world.playerPosition
+    _mid.set(feet.x, feet.y + 0.9, feet.z)
+    const now = this.aabb.containsPoint(feet) || this.aabb.containsPoint(_mid)
     if (now === this.inside) return
     this.inside = now
     // Something to do there: walking in only offers it (use).

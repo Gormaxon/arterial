@@ -66,6 +66,8 @@ export interface Contacts {
   brushIndex: number
   /** Something is bearing down on your head. Grounded AND ceiling means squeezed. */
   ceiling: boolean
+  /** The mover bearing down, if what is over your head moves. Null under static geometry, which cannot close on you. */
+  ceilingBody: DynamicBody | null
 }
 
 export function createContacts(): Contacts {
@@ -78,6 +80,7 @@ export function createContacts(): Contacts {
     groundBody: null,
     brushIndex: -1,
     ceiling: false,
+    ceilingBody: null,
   }
 }
 
@@ -550,6 +553,7 @@ export class CollisionSystem {
       // ride, since a platform moving at any survivable speed shoves only
       // millimetres per tick.
       out.ceiling = true
+      if (body) out.ceilingBody = body
     }
   }
 
@@ -566,6 +570,7 @@ export class CollisionSystem {
     out.groundBody = null
     out.brushIndex = -1
     out.ceiling = false
+    out.ceilingBody = null
 
     this.curOut = out
     this.curSegment = segment
@@ -705,7 +710,7 @@ export class CollisionSystem {
    * `skip` is passed over: the body a round came out of, whose own shape its first metre starts inside. `among`: those
    * bodies only, for many rays in one place (bodiesIn); without it, those the ray's own stretch of ground could reach.
    * `level` false: the bodies alone, not the level's own surfaces. `passes`: bodies it goes straight through (a hostile
-   * round through the enemies).
+   * round through the enemies).
    */
   raycastAny(
     origin: THREE.Vector3,

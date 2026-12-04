@@ -65,7 +65,8 @@ export function misted<T extends THREE.Material>(mat: T, uniform: { value: THREE
     shader.uniforms.uMist = uniform
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'varying vec3 vMistW;\nvoid main() {')
-      .replace('#include <project_vertex>', '#include <project_vertex>\n\tvMistW = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+      // (Each copy of an instanced mesh where it is: its own matrix too, or every copy was misted as if at the mesh's middle.)
+      .replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\n\tvMistW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\n\tvMistW = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif')
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform vec4 uMist;\nvarying vec3 vMistW;\n${MIST_GLSL}\nvoid main() {`)
       .replace('#include <fog_fragment>', '#include <fog_fragment>\n\tif (uMist.w > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMist.rgb, mistAmount(distance(vMistW, cameraPosition), uMist.w));')

@@ -6,6 +6,15 @@ export interface Settings {
   fov: number
   /** Master volume, 0..1. */
   volume: number
+  /** The music, under the master, 0..1. */
+  volMusic: number
+  /** Each kind of sound effect, under the master, 0..1 (audio/sfx.ts SoundCategory). */
+  volWeapons: number
+  volMovement: number
+  volEnemies: number
+  volWorld: number
+  volVoice: number
+  volUi: number
   /** Graphics preset: 1 low, 2 medium, 3 high, 4 ultra; 0 custom (a setting changed by hand from one). */
   preset: number
   /** Render scale: 0 lets the game choose from measured frame times (Auto), otherwise a fixed ratio of the screen's pixels. */
@@ -35,6 +44,13 @@ export const SETTING_RANGE = {
   sens: { min: 0.25, max: 3, step: 0.05 },
   fov: { min: 70, max: 110, step: 1 },
   volume: { min: 0, max: 1, step: 0.05 },
+  volMusic: { min: 0, max: 1, step: 0.05 },
+  volWeapons: { min: 0, max: 1, step: 0.05 },
+  volMovement: { min: 0, max: 1, step: 0.05 },
+  volEnemies: { min: 0, max: 1, step: 0.05 },
+  volWorld: { min: 0, max: 1, step: 0.05 },
+  volVoice: { min: 0, max: 1, step: 0.05 },
+  volUi: { min: 0, max: 1, step: 0.05 },
   fsrTarget: { min: 1, max: 2, step: 0.05 },
   hud: { min: 0.7, max: 1.4, step: 0.05 },
 } as const
@@ -59,6 +75,7 @@ export const isChoice = (k: keyof Settings): k is ChoiceKey => k in SETTING_CHOI
 
 const DEFAULTS: Settings = {
   sens: 1, fov: 90, volume: 1, hud: 1,
+  volMusic: 0.6, volWeapons: 1, volMovement: 1, volEnemies: 1, volWorld: 1, volVoice: 1, volUi: 1,
   preset: 3, resolution: 1, frameGen: 0, aa: 2, fsr: 0, fsrMode: 2, fsrTarget: 1, frameGenMult: 2, effects: 2, nikolai: 2,
 }
 /** The settings a graphics preset is made of: choosing a preset writes them all, changing one by hand makes it custom. */

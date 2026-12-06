@@ -519,7 +519,8 @@ export class Upscaler {
         uPulse: { value: 0 },
         uGore: { value: 0 },
         uAlarm: { value: new THREE.Vector2(0, 0) },
-        uDie: { value: new THREE.Vector4() },
+        // (All four 0: a Vector4's w is 1 by default, which is the eyes shut.)
+        uDie: { value: new THREE.Vector4(0, 0, 0, 0) },
         uOverA: { value: new THREE.Vector4() },
         uOverB: { value: new THREE.Vector4() },
         uMoveA: { value: new THREE.Vector4() },
@@ -746,6 +747,12 @@ export class Upscaler {
   dying(v: { drain: number; blur: number; beat: number; lids: number } | null): void {
     const c = (x: number): number => Math.max(0, Math.min(1, x))
     ;(this.material.uniforms.uDie!.value as THREE.Vector4).set(v ? c(v.drain) : 0, v ? c(v.blur) : 0, v ? c(v.beat) : 0, v ? c(v.lids) : 0)
+  }
+
+  /** What `dying` was last given (x drain, y blur, z beat, w lids), for a harness. */
+  dyingNow(): { x: number; y: number; z: number; w: number } {
+    const v = this.material.uniforms.uDie!.value as THREE.Vector4
+    return { x: v.x, y: v.y, z: v.z, w: v.w }
   }
 
   pulse(amount = 1): void {

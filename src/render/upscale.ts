@@ -52,6 +52,9 @@ uniform vec2 uShockAt;
 uniform float uSlow;
 uniform float uGore;
 uniform vec2 uAlarm;
+// Dying (Upscaler.dying): x the colour and light drained and the edges closing in, y out of focus, z a heartbeat's surge
+// of dark red at the rim, w the eyelids shut. Compiled only into the glass's variant, drawn only while it is on.
+uniform vec4 uDie;
 // An overlay on the glass, drawn over everything here (Upscaler.overlay): what a game lays over the view — in SANGUINE the
 // slam's (ui/slamfx.ts). A: the edges darkened, the streaks' strength, the two streak layers' phase. B: a ring's scale and
 // strength, a flash's strength.
@@ -281,6 +284,36 @@ void main() {
     outc = mix(outc, red, 0.74 * uAlarm.x) * (1.0 + 0.4 * uAlarm.y * uAlarm.x);
   }
 
+#ifdef SLAM_GLASS
+  // --- dying (Upscaler.dying) ---------------------------------------------------------------------------------
+  // The eyes failing: the picture goes soft (eight taps on a ring, wider toward the edges), the colour drains to a
+  // faintly warm grey and the light with it, the edges close in, the rim surges dark red on each heartbeat; then the
+  // eyelids — two soft curved edges, an almond between them — come down, the light through them a dim red.
+  if (uDie.x + uDie.w > 0.0) {
+    if (uDie.y > 0.0) {
+      vec2 br = texel * (1.5 + 10.0 * uDie.y) * (0.7 + 1.8 * r2);
+      vec3 soft = texture2D(tFrame, uv + vec2(br.x, 0.0)).rgb + texture2D(tFrame, uv - vec2(br.x, 0.0)).rgb
+        + texture2D(tFrame, uv + vec2(0.0, br.y)).rgb + texture2D(tFrame, uv - vec2(0.0, br.y)).rgb
+        + texture2D(tFrame, uv + br * 0.7071).rgb + texture2D(tFrame, uv - br * 0.7071).rgb
+        + texture2D(tFrame, uv + vec2(br.x, -br.y) * 0.7071).rgb + texture2D(tFrame, uv - vec2(br.x, -br.y) * 0.7071).rgb;
+      outc = mix(outc, soft * 0.125, min(1.0, uDie.y * 1.25));
+    }
+    float dl = dot(outc, vec3(0.299, 0.587, 0.114));
+    outc = mix(outc, dl * vec3(1.05, 0.97, 0.93), 0.88 * uDie.x);
+    outc *= 1.0 - 0.3 * uDie.x;
+    float tunnel = smoothstep(0.03 + 0.12 * (1.0 - uDie.x), 0.5, r2);
+    outc *= 1.0 - tunnel * (0.25 + 0.4 * uDie.x + 0.25 * uDie.z);
+    float rim = smoothstep(0.02, 0.36, r2) * uDie.z;
+    outc = mix(outc, outc * vec3(0.62, 0.1, 0.08) + vec3(0.07, 0.0, 0.0), rim * 0.85);
+    if (uDie.w > 0.0) {
+      float lidGap = 0.98 - 1.16 * uDie.w - da.x * da.x * (0.25 + 0.4 * uDie.w);
+      float edge = 0.035 + 0.09 * uDie.w;
+      float seen = smoothstep(-edge, edge, lidGap - abs(da.y));
+      outc = outc * seen + (1.0 - seen) * dl * vec3(0.16, 0.025, 0.015) * (1.0 - uDie.w);
+    }
+  }
+#endif
+
   // --- the HUD's moving parts (Upscaler.hud), in CSS pixels from the top left ---------------------------------
   vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uCss;
   float aa = 0.75 / uCss;
@@ -486,6 +519,7 @@ export class Upscaler {
         uPulse: { value: 0 },
         uGore: { value: 0 },
         uAlarm: { value: new THREE.Vector2(0, 0) },
+        uDie: { value: new THREE.Vector4() },
         uOverA: { value: new THREE.Vector4() },
         uOverB: { value: new THREE.Vector4() },
         uMoveA: { value: new THREE.Vector4() },
@@ -704,6 +738,16 @@ export class Upscaler {
     ;(this.material.uniforms.uAlarm!.value as THREE.Vector2).set(Math.max(0, Math.min(1, amount)), Math.max(0, Math.min(1, beat)))
   }
 
+  /**
+   * Dying (ui/death.ts DyingView), each 0..1: `drain` the colour and light going and the edges closing in, `blur` out of
+   * focus, `beat` a heartbeat's dark-red surge at the rim, `lids` the eyelids shut. Set every frame it changes; null (or
+   * all 0) is the plain pass. Drawn in the glass's variant, as the slam's overlay is.
+   */
+  dying(v: { drain: number; blur: number; beat: number; lids: number } | null): void {
+    const c = (x: number): number => Math.max(0, Math.min(1, x))
+    ;(this.material.uniforms.uDie!.value as THREE.Vector4).set(v ? c(v.drain) : 0, v ? c(v.blur) : 0, v ? c(v.beat) : 0, v ? c(v.lids) : 0)
+  }
+
   pulse(amount = 1): void {
     this.pulseAmount = Math.max(this.pulseAmount, amount)
   }
@@ -854,7 +898,9 @@ export class Upscaler {
     const ma = u.uMoveA!.value as THREE.Vector4
     const mb = u.uMoveB!.value as THREE.Vector4
     const moving = ma.x > 0 || ma.y !== 0 || ma.z !== 0 || mb.x > 0 || mb.y !== 0 || mb.z > 0
-    this.presentQuad.material = g.x > 0 ? glitchy : a.x + a.y + b.y + b.z > 0 || moving ? glass : this.material
+    const die = u.uDie!.value as THREE.Vector4
+    const dying = die.x + die.w > 0
+    this.presentQuad.material = g.x > 0 ? glitchy : a.x + a.y + b.y + b.z > 0 || moving || dying ? glass : this.material
     this.renderer.render(this.scene, this.camera)
   }
 

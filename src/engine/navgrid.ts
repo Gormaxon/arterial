@@ -68,6 +68,13 @@ export class NavGrid {
   side = new Uint8Array(0)
   /** Per node, four of them (PX, NX, PZ, NZ): the layer of the floor next door it crosses to that way; -1, none. */
   link = new Int8Array(0)
+  /**
+   * Per node, four of them (as `link`): on a side it cannot be crossed out of, how far from the square's middle the wall
+   * there truly stands, if inside the square (metres, under half a cell); NaN, none in it. The grid is metre squares, so
+   * a wall's face partway into one let a man's edge go on to the square's own edge: half a metre into the wall (the
+   * user, 2026-12-07: "enemies slightly phase through walls, like they embed themselves a bit"). `wallStop` reads it.
+   */
+  wall = new Float32Array(0)
   /** Ready to be asked (the grid is built). */
   ready = false
   /** Where the level's player starts (kept for the world that sets it; the grid looks for every floor). */
@@ -226,6 +233,25 @@ export class NavGrid {
       }
       if (flat) side[n]! |= 4
     }
+    // Where each floor's closed sides truly stop: one ray from its middle at the knee, out half a cell, each way it
+    // cannot be crossed (only those: a square's edges, a fraction of the grid).
+    const wall = new Float32Array(nodes * 4).fill(NaN)
+    for (let z = 0; z < nz; z++) {
+      for (let x = 0; x < nx; x++) {
+        const c = z * nx + x
+        for (let l = 0; l < count[c]!; l++) {
+          const n = l * cells + c
+          for (let w = 0; w < 4; w++) {
+            if (link[n * 4 + w]! >= 0) continue
+            _o.set(b.min.x + (x + 0.5) * NAV_CELL, floor[n]! + KNEE, b.min.z + (z + 0.5) * NAV_CELL)
+            _d.set(w === PX ? 1 : w === NX ? -1 : 0, 0, w === PZ ? 1 : w === NZ ? -1 : 0)
+            const hit = this.collision.raycast(_o, _d, NAV_CELL * 0.5, THREE.DoubleSide)
+            if (hit) wall[n * 4 + w] = hit.distance
+          }
+        }
+      }
+      yield
+    }
     this.minX = b.min.x
     this.minZ = b.min.z
     this.nx = nx
@@ -235,6 +261,7 @@ export class NavGrid {
     this.floor = floor
     this.side = side
     this.link = link
+    this.wall = wall
     this.dist = new Uint16Array(nodes).fill(UNREACHED)
     this.next = new Uint16Array(nodes).fill(UNREACHED)
     this.blocked = new Uint8Array(nodes)
@@ -508,6 +535,26 @@ export class NavGrid {
       return true
     }
     return this.stepFrom(a, dx, dz) >= 0
+  }
+
+  /**
+   * Where a body `r` metres in half-width, at height `y`, stepping along one axis (`alongX`: x, else z) from `from` to
+   * `to` with `across` its other coordinate, may get to: `to`, unless its leading edge would pass a wall standing inside
+   * the square that edge is in (`wall`) — then up to the wall and no further, never back from `from` (one in a wall
+   * already is not pushed: let walk out). Asked after `canEnter`, which holds it at a closed square's own edge.
+   */
+  wallStop(alongX: boolean, from: number, to: number, across: number, y: number, r: number): number {
+    const s = Math.sign(to - from)
+    if (!s || !this.ready) return to
+    const edge = to + s * r
+    const n = alongX ? this.nodeAt(edge, y, across) : this.nodeAt(across, y, edge)
+    if (n < 0) return to
+    const d = this.wall[n * 4 + (alongX ? (s > 0 ? PX : NX) : s > 0 ? PZ : NZ)]!
+    if (!(d < NAV_CELL * 0.5)) return to
+    const c = n % this.cells
+    const mid = alongX ? this.minX + ((c % this.nx) + 0.5) * NAV_CELL : this.minZ + (Math.floor(c / this.nx) + 0.5) * NAV_CELL
+    const stop = mid + s * (d - r)
+    return s > 0 ? Math.min(to, Math.max(from, stop)) : Math.max(to, Math.min(from, stop))
   }
 
   /** How many cells it is to you from `p`, on the field (Infinity: not on it). */

@@ -313,6 +313,11 @@ export class Input {
     return this.mouseButtons.has(button)
   }
 
+  /** Any key or button went down during the step being simulated. */
+  get anyPressed(): boolean {
+    return this.edges.size > 0
+  }
+
   /** True if this key/button went down during the step being simulated. */
   justPressed(code: string): boolean {
     return this.edges.has(code)

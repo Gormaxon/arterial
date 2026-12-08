@@ -19,6 +19,7 @@ import type { SurfaceKey } from '../render/textures'
 import { Buildable } from '../entities/buildable'
 import { SpawnPoint } from '../entities/misc'
 import { NavGrid } from './navgrid'
+import { joinEnds } from './joins'
 
 /** Milliseconds a frame the crowd's pathfinding may take (World.navSlice → NavGrid.tick): its grid, its field. */
 const NAV_BUDGET_MS = 1.5
@@ -573,8 +574,10 @@ export class World {
     return spawned
   }
 
-  /** Tell the cells where the view is and how far it reaches, before they are baked. */
+  /** Before the cells are baked: which walls meet (joins.ts), and where the view is and how far it reaches. */
   private aimStatics(): void {
+    // Walls that meet are built flush where they meet (joins.ts): decided before the bake, so it builds them that way.
+    joinEnds(this.buildables())
     this.statics.drawDistance = this.drawDistance
     // Before the camera has been anywhere, the view is the level's start.
     if (!this.statics.hasCamera) {

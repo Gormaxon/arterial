@@ -118,6 +118,20 @@ export abstract class Buildable extends Entity {
     return null
   }
 
+  /**
+   * The local axis (0 for X, 2 for Z) a wall runs along, whose ends are drawn flush where they meet another solid
+   * piece (engine/joins.ts), or null (the default): nothing of it changes where it meets something.
+   */
+  joinAxis(): 0 | 2 | null {
+    return null
+  }
+
+  /**
+   * Which of its ends meet another solid piece: 1 the end at the low side of joinAxis, 2 the high. Worked out from
+   * where everything stands before every bake (World.bake), so it is never stale and never saved as a choice.
+   */
+  ends = 0
+
   /** Detailed render geometry, in local space. */
   abstract buildParts(): Part[]
 

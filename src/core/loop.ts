@@ -21,16 +21,20 @@ export const SIM_HZ = 60
 export const SIM_DT = 1 / SIM_HZ
 
 /**
- * Never simulate more than this many steps in one frame. A tab that was backgrounded
- * for 30 s must not try to catch up 3600 steps and lock the machine up.
- *
- * Raised from 5. A step is measured at ~25 µs on the dev laptop, so even several times
- * slower on the Chromebook eight of them are a fraction of a millisecond — there is
- * no spiral of death to guard against at that price. Five was low enough to trip on
- * any 42 ms frame, and every time it tripped the backlog was DROPPED, so the game
- * itself ran in slow motion through exactly the frames that were already stuttering.
+ * Steps a frame takes at most, and stops early once its steps have cost SIM_BUDGET_MS: the rest of a backlog is
+ * carried to the frames after (up to MAX_BACKLOG), not run all at once — and not dropped, which once ran the game in
+ * slow motion through exactly the frames that were already stuttering. In a fight on the Chromebook a step costs
+ * several milliseconds, so one long frame (a kill, a blast) left a backlog the next frame ran whole — up to eight steps,
+ * 40 to 90 ms — and that frame left another: one hitch became a run of them. Spread over the next few frames the
+ * world still catches up with real time, a step or two a frame.
  */
-export const MAX_STEPS = 8
+export const STEPS_A_FRAME = 3
+export const SIM_BUDGET_MS = 10
+/**
+ * The most backlog carried, seconds (twelve steps). Past it the rest is let go (the world falls that far behind
+ * real time): only a machine that cannot keep up at all, or a tab come back from the background, gets that far.
+ */
+export const MAX_BACKLOG = 0.2
 
 export interface LoopStats {
   /** Smoothed frames per second. */
@@ -80,6 +84,8 @@ export class Loop {
   realDt = 0
 
   private accumulator = 0
+  /** A hit-stop began (hold): what backlog is carried is let go at the next step. */
+  private dropBacklog = false
   private last = 0
   private running = false
   private token = 0
@@ -146,6 +152,8 @@ export class Loop {
    */
   hold(ms: number, scale = 0.05): void {
     const now = performance.now()
+    // A backlog still carried (STEPS_A_FRAME) is let go: the world stops on the blow now, not a few steps on.
+    this.dropBacklog = true
     if (now >= this.holdUntil) this.holdScale = scale
     else this.holdScale = Math.min(this.holdScale, scale)
     this.holdUntil = Math.max(this.holdUntil, now + ms)
@@ -168,6 +176,10 @@ export class Loop {
   private step(frameMs: number): void {
     this.frameStart = performance.now()
     this.realDt = Math.min(frameMs, 250) / 1000
+    if (this.dropBacklog) {
+      this.dropBacklog = false
+      this.accumulator %= SIM_DT
+    }
     if (this.simulate) {
       // Clamp the delta itself as well: a single 5 s hitch should resume, not fast-forward.
       const scale = performance.now() < this.holdUntil ? this.holdScale : 1
@@ -181,18 +193,26 @@ export class Loop {
     let steps = 0
     // Read after beginFrame, which is where the slow-down is eased: every step of a frame is the same length.
     const dt = SIM_DT * Math.max(0.01, Math.min(1, this.slow))
-    while (this.simulate && this.accumulator >= SIM_DT && steps < MAX_STEPS) {
+    // A backlog past MAX_BACKLOG is let go (see there); what is left is taken STEPS_A_FRAME at most, and no more once
+    // this frame's steps have cost SIM_BUDGET_MS (always one, whatever it costs), the rest carried to the next frame.
+    if (this.accumulator > MAX_BACKLOG) this.accumulator = MAX_BACKLOG
+    while (this.simulate && this.accumulator >= SIM_DT && steps < STEPS_A_FRAME) {
       this.fixed(dt)
       this.accumulator -= SIM_DT
       steps++
+      if (this.dropBacklog) {
+        // A hit-stop began in that step.
+        this.dropBacklog = false
+        this.accumulator = Math.max(0, this.accumulator) % SIM_DT
+        break
+      }
+      if (performance.now() - simStart > SIM_BUDGET_MS) break
     }
-    // Ran out of step budget: drop the backlog rather than carrying it into the next
-    // frame, where it would compound into a spiral of death.
-    if (steps === MAX_STEPS && this.accumulator >= SIM_DT) this.accumulator %= SIM_DT
     const simMs = performance.now() - simStart
 
     const renderStart = performance.now()
-    this.render(this.accumulator / SIM_DT)
+    // (Drawn at the newest step while a backlog is carried: never past it.)
+    this.render(Math.min(1, this.accumulator / SIM_DT))
     const renderMs = performance.now() - renderStart
     if (this.simulate) this.endFrame?.()
 

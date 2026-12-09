@@ -36,7 +36,7 @@ export { CollisionSystem, createContacts, type DynamicBody, type RayHit, type Co
 export { resolveCapsuleBox, type BoxHit } from './physics/capsule'
 
 // The loop, input and settings.
-export { Loop, SIM_HZ, SIM_DT, MAX_STEPS, type LoopStats } from './core/loop'
+export { Loop, SIM_HZ, SIM_DT, STEPS_A_FRAME, SIM_BUDGET_MS, MAX_BACKLOG, type LoopStats } from './core/loop'
 export { Input } from './core/input'
 export { settings, setSetting, resetSettings, savedSettings, type Settings } from './core/settings'
 

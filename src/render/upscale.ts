@@ -314,6 +314,16 @@ void main() {
   }
 #endif
 
+  // --- the visor's glass (while the visor is up): curved, so a little darker toward its rim, where it is seen through
+  // at a slant; and a faint broad sheen of reflected light arcing across its top. A few operations a pixel, no reads.
+  if (uVisorA > 0.0) {
+    vec2 gq = vUv * 2.0 - 1.0;
+    float gr = dot(gq, gq * vec2(0.62, 1.0));
+    outc *= 1.0 - uVisorA * 0.26 * clamp(gr - 0.72, 0.0, 1.0);
+    float garc = length((gq - vec2(-0.3, 1.9)) * vec2(0.5, 1.0)) - 1.12;
+    outc += vec3(0.55, 0.7, 0.8) * (uVisorA * 0.028 * clamp(1.0 - abs(garc) * 9.0, 0.0, 1.0) * clamp(gq.y * 1.6, 0.0, 1.0));
+  }
+
   // --- the HUD's moving parts (Upscaler.hud), in CSS pixels from the top left ---------------------------------
   vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uCss;
   float aa = 0.75 / uCss;

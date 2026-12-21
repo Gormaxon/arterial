@@ -20,6 +20,11 @@
  * seen (`mesh.userData.cell`, hidden by whoever knows: render/rt/bake/tier.ts), are not sent to the graphics chip at
  * all. As one mesh, Level 1's props were 1.2 million vertices drawn every frame from wherever you stood — thirty times
  * its rooms' own — and most of a slow chip's frame (the user, 2026-11-20: "the level only runs 48 fps at idle").
+ *
+ * A plain paint (a MeshStandardMaterial that only says its colour, roughness, metalness and glow, no map: a console's
+ * cap, key, trim, mug) may say so (`userData.paint = true`, render/paint.ts `paintable`): then it is drawn in one shared
+ * material with every other paint built the same way, its own numbers carried by each vertex. A control room was a draw
+ * for every colour of cap and key on its panels — 55 in Level 5's data room — and each draw is the expensive part.
  */
 
 import * as THREE from 'three'
@@ -28,6 +33,7 @@ import { surfaceOf } from '../render/materials'
 import { getLevelMaterial, surfaceLayer } from '../render/levelmaterial'
 import { toneOf } from './bake'
 import { boundBox, boundSphere, placedCopy } from '../render/fastgeo'
+import { paintOf, paintSharing, PAINT_ATTRIBUTES } from '../render/paint'
 
 /**
  * Which part of the level a prop belongs to, by the box round it (in the world): a name (a room's), or null — in none, or
@@ -90,6 +96,8 @@ export class BatchSlot {
      * not drawn from the other (2026-11-20: the opening's blast door, seen from inside, was a leaf under open sky).
      */
     readonly between = false,
+    /** In a shared paint's batch: the paint it was handed in with (render/paint.ts), written to each of its vertices. */
+    readonly paint: Float32Array | null = null,
   ) {
     this.count = geometry.index ? geometry.index.count : 0
   }
@@ -150,6 +158,23 @@ class MaterialBatch {
         g.setAttribute('aSurface', new THREE.BufferAttribute(surf, 4))
         for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'aSurface') g.deleteAttribute(name)
         if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2))
+      }
+      if (s.paint) {
+        // Its own paint at each of its vertices; and nothing else than what every paint's batch carries, to be merged.
+        const n = g.attributes.position!.count
+        const [col, rm, glow] = PAINT_ATTRIBUTES
+        const c = new Float32Array(n * 3), r = new Float32Array(n * 2), e = new Float32Array(n * 3)
+        const p = s.paint
+        for (let i = 0; i < n; i++) {
+          c[i * 3] = p[0]!; c[i * 3 + 1] = p[1]!; c[i * 3 + 2] = p[2]!
+          r[i * 2] = p[3]!; r[i * 2 + 1] = p[4]!
+          e[i * 3] = p[5]!; e[i * 3 + 1] = p[6]!; e[i * 3 + 2] = p[7]!
+        }
+        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name)
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2))
+        g.setAttribute(col, new THREE.BufferAttribute(c, 3))
+        g.setAttribute(rm, new THREE.BufferAttribute(r, 2))
+        g.setAttribute(glow, new THREE.BufferAttribute(e, 3))
       }
       const cell = cells && !s.between ? cells.of(boundBox(g, _box)) : null
       let group = groups.get(cell)
@@ -236,13 +261,15 @@ export class StaticBatches {
     // A level surface's material (render/materials.ts) is drawn in the level's one material instead, every surface in
     // one batch: one draw for the props of the whole level, where it was one a surface (nine in the facility).
     const surface = surfaceOf(material)
-    const key = surface ? getLevelMaterial() : material
+    // A plain paint: drawn in the one material its kind of paint shares (render/paint.ts), its numbers by vertex.
+    const paint = surface ? null : paintOf(material)
+    const key = surface ? getLevelMaterial() : paint ? paintSharing(material) : material
     let b = this.batches.get(key)
     if (!b) {
       this.batches.set(key, (b = new MaterialBatch(key, this.scene)))
       this.batchList.push(b)
     }
-    const slot = new BatchSlot(b, geometry, placer, onRebuilt, surface ? surfaceLayer(surface) : -1, between)
+    const slot = new BatchSlot(b, geometry, placer, onRebuilt, surface ? surfaceLayer(surface) : -1, between, paint)
     b.slots.push(slot)
     b.dirty = true
     return slot

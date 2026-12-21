@@ -63,16 +63,16 @@ export interface EnemyInfo {
   origin?: 'centre' | 'feet'
   /** Pose and equip the model for the editor's preview (a rifleman at the low ready with his rifle, not his bare A-pose). */
   dress?: (model: { root: THREE.Object3D }) => void
-  /**
-   * Brought in spread out over the room a spawner stands in, each as far as it can be from the others of its kind there
-   * and from you, rather than within the spawner's scatter: a horde that bunched up was taken out in one go (a crawler's).
-   */
-  spread?: boolean
 }
 
 /** What else is known about an entity type. `enemy`: it is an enemy, offered by spawners and enemy placers. */
 export interface EntityTypeInfo {
   enemy?: EnemyInfo
+  /**
+   * Its settings that change nothing drawn or lit (how a spawner places what it brings, a checkpoint switched off): left
+   * out of the level's bake key (render/rt/bake/format.ts), so changing one keeps the level's bake.
+   */
+  unbaked?: readonly string[]
 }
 
 const factories = new Map<string, EntityFactory>()
@@ -93,6 +93,11 @@ export function enemyTypes(): { type: string; name: string; moves?: 'fly' | 'gro
   const out: { type: string; name: string; moves?: 'fly' | 'ground' }[] = []
   for (const [type, info] of typeInfo) if (info.enemy) out.push({ type, name: info.enemy.name, moves: info.enemy.moves })
   return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The settings of a type that bake nothing (EntityTypeInfo.unbaked). */
+export function unbakedProps(type: string): readonly string[] | undefined {
+  return typeInfo.get(type)?.unbaked
 }
 
 /** Everything registered about one enemy type, or undefined if it is not one. */

@@ -63,6 +63,11 @@ export interface EnemyInfo {
   origin?: 'centre' | 'feet'
   /** Pose and equip the model for the editor's preview (a rifleman at the low ready with his rifle, not his bare A-pose). */
   dress?: (model: { root: THREE.Object3D }) => void
+  /**
+   * Brought in spread out over the room a spawner stands in, each as far as it can be from the others of its kind there
+   * and from you, rather than within the spawner's scatter: a horde that bunched up was taken out in one go (a crawler's).
+   */
+  spread?: boolean
 }
 
 /** What else is known about an entity type. `enemy`: it is an enemy, offered by spawners and enemy placers. */

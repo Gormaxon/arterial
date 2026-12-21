@@ -66,6 +66,11 @@ export interface QuestDef {
   start?: string
   /** An event that fails it while it is running. */
   failOn?: string
+  /**
+   * What its failing says, for whoever shows it (the engine does not interpret it): the verdict, what is done about it,
+   * and that done — Level 5's clock run out: CAPTURE INEVITABLE, the erasure, the erasure complete.
+   */
+  failure?: { verdict: string; action: string; outcome?: string }
   /** Handed to whoever listens in the `quest:completed` payload; the engine does not interpret it. */
   reward?: Record<string, number>
 }

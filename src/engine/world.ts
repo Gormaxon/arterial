@@ -73,6 +73,11 @@ export interface EntityTypeInfo {
    * out of the level's bake key (render/rt/bake/format.ts), so changing one keeps the level's bake.
    */
   unbaked?: readonly string[]
+  /**
+   * Nothing of it is drawn or lit at all (a spawner, a trigger, a checkpoint, a timer): left out of the level's bake key
+   * whole, so placing, moving, setting up or taking one away keeps the level's bake.
+   */
+  bakesNothing?: boolean
 }
 
 const factories = new Map<string, EntityFactory>()
@@ -98,6 +103,11 @@ export function enemyTypes(): { type: string; name: string; moves?: 'fly' | 'gro
 /** The settings of a type that bake nothing (EntityTypeInfo.unbaked). */
 export function unbakedProps(type: string): readonly string[] | undefined {
   return typeInfo.get(type)?.unbaked
+}
+
+/** The type is drawn and lit not at all (EntityTypeInfo.bakesNothing). */
+export function bakesNothing(type: string): boolean {
+  return typeInfo.get(type)?.bakesNothing === true
 }
 
 /** Everything registered about one enemy type, or undefined if it is not one. */

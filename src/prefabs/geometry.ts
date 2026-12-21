@@ -88,6 +88,11 @@ export interface Part {
    * Only doors read it (see entities/door.ts) — everything else draws all parts alike.
    */
   leaf?: number
+  /**
+   * Not square: a body drawn as its outline, or a piece turned with others off a sloped face (prefabs/shaped.ts). Its
+   * box is no measure of where it is, so the check that a prefab's pieces never run into each other passes it over.
+   */
+  shaped?: boolean
 }
 
 /** A slab placed by FRACTIONS of the prefab's width, height and depth, from its back-left-bottom. */

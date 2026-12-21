@@ -35,6 +35,16 @@ export const SIM_BUDGET_MS = 10
  * real time): only a machine that cannot keep up at all, or a tab come back from the background, gets that far.
  */
 export const MAX_BACKLOG = 0.2
+/**
+ * How near a frame's interval must be to whole steps (ms) to be taken as exactly that many. A 60 Hz panel does not tick
+ * at exactly SIM_HZ (the laptop's at 60.3), and its frames arrive a few tenths of a millisecond either side: counted as
+ * they came, the backlog crept across a step's edge every few seconds and that frame took NO step — every enemy, round
+ * and door stood still for a frame, then the next took two: a hitch no frame counter shows (2026-12-21, the user: "it
+ * says smooth 60 but feels so choppy"). Taken as whole steps, a display at the step's rate gives exactly one a frame,
+ * and the world runs a fraction of a percent off the wall clock instead. A faster display (120, 144 Hz) is nowhere
+ * near whole steps, so is counted as it comes.
+ */
+export const REFRESH_SNAP_MS = 1
 
 export interface LoopStats {
   /** Smoothed frames per second. */
@@ -175,6 +185,10 @@ export class Loop {
 
   private step(frameMs: number): void {
     this.frameStart = performance.now()
+    // (The stats keep the interval as it came: what the frame counters show is the truth, not the snapped step.)
+    const realMs = frameMs
+    const whole = Math.round(frameMs / (SIM_DT * 1000))
+    if (whole >= 1 && whole <= STEPS_A_FRAME && Math.abs(frameMs - whole * SIM_DT * 1000) < REFRESH_SNAP_MS) frameMs = whole * SIM_DT * 1000
     this.realDt = Math.min(frameMs, 250) / 1000
     if (this.dropBacklog) {
       this.dropBacklog = false
@@ -217,11 +231,11 @@ export class Loop {
     if (this.simulate) this.endFrame?.()
 
     const s = this.stats
-    const instantFps = frameMs > 0 ? 1000 / frameMs : 0
+    const instantFps = realMs > 0 ? 1000 / realMs : 0
     // Exponential smoothing — a raw per-frame number is unreadable while playing.
     this.fpsSmooth = this.fpsSmooth === 0 ? instantFps : this.fpsSmooth * 0.9 + instantFps * 0.1
     s.fps = this.fpsSmooth
-    s.frameMs = frameMs
+    s.frameMs = realMs
     s.simMs = simMs
     s.renderMs = renderMs
     s.steps = steps

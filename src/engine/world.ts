@@ -99,6 +99,11 @@ export interface EntityTypeInfo {
    * whole, so placing, moving, setting up or taking one away keeps the level's bake.
    */
   bakesNothing?: boolean
+  /**
+   * The gun one of it leaves for you to take as it dies, yours for good once taken (the Heavy's AK-12), where its own
+   * `drops` prop says none: what a level gives, read by dropsOf.
+   */
+  drops?: string
 }
 
 const factories = new Map<string, EntityFactory>()
@@ -139,6 +144,12 @@ export function settingOf(e: Entity, key: string): number {
   const v = e.settings[key]
   if (v !== undefined) return v
   return typeInfo.get(e.type)?.settings?.find((s) => s.key === key)?.default ?? NaN
+}
+
+/** The gun a placed entity leaves for you: its own `drops` prop, else its type's (EntityTypeInfo.drops); '' none. */
+export function dropsOf(def: EntityDef): string {
+  const own = (def.props as { drops?: unknown } | undefined)?.drops
+  return typeof own === 'string' && own ? own : (typeInfo.get(def.type)?.drops ?? '')
 }
 
 /** The type is drawn and lit not at all (EntityTypeInfo.bakesNothing). */

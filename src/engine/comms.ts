@@ -128,10 +128,25 @@ export class CommsSystem {
   }
 
   /**
-   * Hushed: what is asked for now is taken as played and over, unheard (a checkpoint jumped to for testing: the run to
-   * it said everything already).
+   * Hushed: what is asked for now is held, unheard (a checkpoint jumped to for testing: the run to it said everything
+   * already). `unhush` ends it: what was made moot meanwhile (its `until` heard) taken as played and over; the rest, still
+   * to say where the jump put you, played then.
    */
   hushed = false
+  private readonly heldBack: string[] = []
+
+  /** The hush over: each line asked for under it said now, unless made moot meanwhile. */
+  unhush(): void {
+    this.hushed = false
+    const held = this.heldBack.splice(0)
+    for (const id of held) {
+      if (this.moot.has(id)) this.events.emit(`comms:done:${id}`, null)
+      else {
+        this.played.delete(id)
+        this.play(id)
+      }
+    }
+  }
 
   /** Play a transmission by id (as `comms:play:<id>` does). */
   play(id: string): void {
@@ -142,7 +157,7 @@ export class CommsSystem {
     if (!def.repeat && this.played.has(id)) return
     this.played.add(id)
     if (this.hushed) {
-      this.events.emit(`comms:done:${id}`, null)
+      this.heldBack.push(id)
       return
     }
     if (def.cut) {
@@ -236,6 +251,7 @@ export class CommsSystem {
     this.queue.length = 0
     this.played.clear()
     this.moot.clear()
+    this.heldBack.length = 0
     this.quiet = 0
     if (was) for (const fn of this.lineListeners) fn(null)
   }

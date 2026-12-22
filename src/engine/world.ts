@@ -65,9 +65,30 @@ export interface EnemyInfo {
   dress?: (model: { root: THREE.Object3D }) => void
 }
 
+/**
+ * A number of an entity's own that the level editor offers to set (its inspector's Settings): kept in the level file in
+ * its props under `key`, and in the entity (Entity.settings) where the level gave one. Nothing drawn or lit hangs on it
+ * (left out of the bake key, as EntityTypeInfo.unbaked).
+ */
+export interface EntitySetting {
+  key: string
+  label: string
+  /** What it is when the level gives none, and its limits and step in the editor. */
+  default: number
+  min: number
+  max: number
+  step: number
+  /** After the number ('m', 's'). */
+  unit?: string
+  /** What it does, on hovering it in the editor. */
+  tip?: string
+}
+
 /** What else is known about an entity type. `enemy`: it is an enemy, offered by spawners and enemy placers. */
 export interface EntityTypeInfo {
   enemy?: EnemyInfo
+  /** Its settings in the editor (EntitySetting). */
+  settings?: readonly EntitySetting[]
   /**
    * Its settings that change nothing drawn or lit (how a spawner places what it brings, a checkpoint switched off): left
    * out of the level's bake key (render/rt/bake/format.ts), so changing one keeps the level's bake.
@@ -100,9 +121,24 @@ export function enemyTypes(): { type: string; name: string; moves?: 'fly' | 'gro
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** The settings of a type that bake nothing (EntityTypeInfo.unbaked). */
+/** The settings of a type that bake nothing (EntityTypeInfo.unbaked, and every one of its editor settings). */
 export function unbakedProps(type: string): readonly string[] | undefined {
-  return typeInfo.get(type)?.unbaked
+  const info = typeInfo.get(type)
+  if (!info?.settings?.length) return info?.unbaked
+  return [...(info.unbaked ?? []), ...info.settings.map((s) => s.key)]
+}
+
+/** A type's settings in the editor (EntityTypeInfo.settings). */
+export function entitySettings(type: string): readonly EntitySetting[] {
+  return typeInfo.get(type)?.settings ?? NO_SETTINGS
+}
+const NO_SETTINGS: readonly EntitySetting[] = []
+
+/** Its setting `key`: as its level gave it or the editor set it, else its type's default (NaN: no such setting). */
+export function settingOf(e: Entity, key: string): number {
+  const v = e.settings[key]
+  if (v !== undefined) return v
+  return typeInfo.get(e.type)?.settings?.find((s) => s.key === key)?.default ?? NaN
 }
 
 /** The type is drawn and lit not at all (EntityTypeInfo.bakesNothing). */
@@ -356,7 +392,13 @@ export class World {
     const factory = factories.get(def.type)
     if (!factory) throw new Error(`World: unknown entity type "${def.type}"`)
     const t = performance.now()
-    const e = this.add(factory(def))
+    const made = factory(def)
+    const settings = typeInfo.get(def.type)?.settings
+    if (settings && def.props) for (const s of settings) {
+      const v = def.props[s.key]
+      if (typeof v === 'number' && Number.isFinite(v)) made.settings[s.key] = v
+    }
+    const e = this.add(made)
     this.time('spawn', performance.now() - t)
     return e
   }

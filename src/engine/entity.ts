@@ -44,6 +44,8 @@ export abstract class Entity {
   removed = false
   /** Made while the game runs (an enemy a spawner put out), not part of the level: never saved with it. */
   transient = false
+  /** Its settings as its level gave them or the editor set them (EntityTypeInfo.settings; read with world.ts settingOf). */
+  readonly settings: Record<string, number> = {}
 
   /** Set by World.add(). Entities may assume it exists from onSpawn() onward. */
   world!: World
@@ -148,7 +150,7 @@ export abstract class Entity {
     const s = this.object.scale
     if (s.x !== 1 || s.y !== 1 || s.z !== 1) def.scale = [r(s.x), r(s.y), r(s.z)]
 
-    const props = this.serializeProps()
+    const props = { ...this.serializeProps(), ...this.settings }
     if (Object.keys(props).length) def.props = props
     return def
   }

@@ -51,6 +51,13 @@ export interface DynamicBody {
    * looking through every body in the level (bodiesIn).
    */
   readonly still?: boolean
+  /**
+   * Can squeeze the player to death against the world: a crush starts only while a body with this set closes on you
+   * (player/controller.ts). A moving platform's setting (entities/mover.ts `crushes`, in the editor); anything else
+   * over or under you, moving or not (a door, a prop, an enemy, a shield), only blocks you (2026-12-22 the user: "make
+   * only moving platforms initialise crush").
+   */
+  readonly crushes?: boolean
 }
 
 export interface Contacts {

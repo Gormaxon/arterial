@@ -28,6 +28,11 @@ export interface TransmissionLine {
   text: string
   /** Seconds it stays up. Default: by its length (readLine). */
   hold?: number
+  /**
+   * How it is said, for whatever records it (tools/build-voice.py DELIVERY): a briefing, an order, or a call in a fight
+   * (faster, harder). Nothing in the game reads it.
+   */
+  delivery?: 'brief' | 'order' | 'urgent'
 }
 
 export interface TransmissionDef {
@@ -122,6 +127,12 @@ export class CommsSystem {
     this.lineListeners.push(fn)
   }
 
+  /**
+   * Hushed: what is asked for now is taken as played and over, unheard (a checkpoint jumped to for testing: the run to
+   * it said everything already).
+   */
+  hushed = false
+
   /** Play a transmission by id (as `comms:play:<id>` does). */
   play(id: string): void {
     const def = this.defs.get(id)
@@ -130,6 +141,10 @@ export class CommsSystem {
     if (this.moot.has(id)) return
     if (!def.repeat && this.played.has(id)) return
     this.played.add(id)
+    if (this.hushed) {
+      this.events.emit(`comms:done:${id}`, null)
+      return
+    }
     if (def.cut) {
       this.queue.length = 0
       if (this.playing) this.finish()
@@ -205,6 +220,13 @@ export class CommsSystem {
     this.playing = { def, index: from, age: 0, hold: this.holdOf(def, from) }
     if (from === 0) this.events.emit('comms:started', { id: def.id })
     this.announce()
+  }
+
+  /** What is on and what waits for its turn: over, and the rest unheard (a checkpoint jumped to for testing). */
+  silence(): void {
+    const waiting = this.queue.splice(0)
+    for (const q of waiting) this.events.emit(`comms:done:${q.id}`, null)
+    this.finish()
   }
 
   /** Quiet again, nothing waiting, and every transmission free to play again: a death, the level started over. */

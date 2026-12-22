@@ -201,6 +201,8 @@ export class QuestSystem {
   private readonly listeners = new Set<(n: QuestNotice) => void>()
   /** Bumped on every change, so a screen can redraw only when something happened. */
   version = 0
+  /** Kept, unannounced: what changes while this is set is not told to the screens (a checkpoint jumped to for testing). */
+  hushed = false
 
   constructor(private readonly events: EventBus) {
     events.tap((name, payload) => this.hear(name, payload))
@@ -427,6 +429,7 @@ export class QuestSystem {
   }
 
   private notify(n: QuestNotice): void {
+    if (this.hushed) return
     for (const l of this.listeners) l(n)
   }
 }

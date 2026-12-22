@@ -69,6 +69,10 @@ export class TriggerVolume extends Entity {
 
   private inside = false
   private spent = false
+  /** Spent as if walked into, saying nothing (a checkpoint jumped to for testing: main.ts). */
+  spend(): void {
+    this.spent = true
+  }
   private armed = true
   private unarm: (() => void) | null = null
   private unon: (() => void) | null = null

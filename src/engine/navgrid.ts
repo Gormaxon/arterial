@@ -490,6 +490,57 @@ export class NavGrid {
     return out.divideScalar(l)
   }
 
+  /**
+   * The way from `p` to `to` (flat, unit, into `out`), round walls: straight while the floor between is open; else a step
+   * on the field to you that brings him level with where `to` stands on it (on toward you when `to` is nearer you, back
+   * along it when further), leaning to the side `to` is on. For keeping with someone (a shield carrier's men, him with
+   * a crawler) without a path of its own. Null if `p` is not on the field or he is there.
+   */
+  follow(p: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null {
+    out.set(to.x - p.x, 0, to.z - p.z)
+    const far = out.length()
+    if (far < 0.3) return null
+    out.divideScalar(far)
+    if (this.clear(p, out, far) !== false) return out
+    if (!this.fieldReady) return null
+    const a = this.nodeAt(p.x, p.y, p.z)
+    if (a < 0) return null
+    const here = this.dist[a]!
+    const there = this.distanceAt(to)
+    if (here === UNREACHED || !Number.isFinite(there)) return null
+    const ax = out.x
+    const az = out.z
+    let best = Infinity
+    let bx = 0
+    let bz = 0
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue
+        const nb = this.stepFrom(a, dx, dz)
+        if (nb < 0) continue
+        const v = this.dist[nb]!
+        if (v === UNREACHED) continue
+        // Off the field's own steps (neither one on nor one back) only to stay level with him, never wandering.
+        const along = Math.abs(v - here) > 0.5 ? 0 : 0.6
+        const l = dx && dz ? Math.SQRT2 : 1
+        const score = Math.abs(v - there) + along - ((dx * ax + dz * az) / l) * 0.45 + (dx && dz ? 0.1 : 0)
+        if (score < best) {
+          best = score
+          bx = dx
+          bz = dz
+        }
+      }
+    }
+    if (bx === 0 && bz === 0) return null
+    const c = a % this.cells
+    const cx = this.minX + ((c % this.nx) + bx + 0.5) * NAV_CELL
+    const cz = this.minZ + (Math.floor(c / this.nx) + bz + 0.5) * NAV_CELL
+    out.set(cx - p.x, 0, cz - p.z)
+    const l = out.length()
+    if (l < 1e-4) return out.set(bx, 0, bz).normalize()
+    return out.divideScalar(l)
+  }
+
   /** The floor's height under someone standing at (x, y, z) if it is somewhere flat (with nothing standing on it now); else null. */
   flatFloor(x: number, y: number, z: number): number | null {
     if (!this.ready) return null

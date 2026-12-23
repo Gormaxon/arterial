@@ -53,6 +53,10 @@ export const SURFACE_LOOKS: Record<SurfaceKey, Look> = {
    * only cool light in the arena, which is what makes it findable at a distance.
    */
   padglow: { color: 0xffffff, shininess: 2, specular: 0x000000, emissive: 0x3ceaff, emissiveIntensity: 2.6 },
+  // The editor's wall materials (engine/look.ts): as matte as concrete and the dark paint; the steel plate dull, not polished.
+  bunker: { color: 0xffffff, shininess: 2, specular: 0x060606 },
+  darkwall: { color: 0xffffff, shininess: 6, specular: 0x0a0a0c },
+  steelplate: { color: 0xffffff, shininess: 12, specular: 0x16171a },
 }
 
 

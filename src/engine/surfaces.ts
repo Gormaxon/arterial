@@ -22,6 +22,9 @@ export const SURFACE_CLASS: Record<SurfaceKey, SurfaceClass> = {
   padglow: 'metal',
   grate: 'grate',
   lava: 'lava',
+  bunker: 'stone',
+  darkwall: 'stone',
+  steelplate: 'metal',
 }
 
 /** The class of a surface, or stone when it is not known. */

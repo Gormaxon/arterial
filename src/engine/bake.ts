@@ -23,6 +23,7 @@ import { seedSurfaceBoxes, tileCentres, type Buildable } from '../entities/build
 import type { SurfaceKey } from '../render/materials'
 import { cullHiddenFaces } from './facecull'
 import { surfaceLayer } from '../render/levelmaterial'
+import { FRAME_SHINE_MAX, LOOK_LIGHTS, LOOK_MATERIALS, LOOK_REPLACES, shineByte, shineOf } from './look'
 
 /** Parts whose longest side is under this are fine detail: drawn only near the camera. */
 /** Two well-mixed bytes from a position: a piece's shade (low byte) and warm/cool cast (next byte). */
@@ -252,7 +253,8 @@ export function warmTemplates(entities: Buildable[], budgetMs = Infinity): numbe
 
 /** Bake the static buildables of one cell. `indexOf` gives each its stable global index. */
 export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => number, want: Want = WANT_ALL): CellBake {
-  const jobs: { template: Template; e: Float32Array; tone: number }[] = []
+  // (`shine` the byte its vertices carry, 0 untouched; `material` the layer its body parts take instead, -1 their own.)
+  const jobs: { template: Template; e: Float32Array; tone: number; shine: number; material: number }[] = []
   const packs = new Map<string, Pack>()
   let renderTriangles = 0
   let detailTriangles = 0
@@ -265,6 +267,8 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
     const tiles = entity.bakeTiles()
     const template = tiles ? tileTemplate(tiles) : templateFor(entity)
     if (template.parts.length === 0) continue
+    const shine = shineByte(shineOf(entity.wallLook))
+    const material = entity.wallLook.material === null ? -1 : surfaceLayer(LOOK_MATERIALS[entity.wallLook.material].surface)
     if (tiles) {
       // Every tile the whole piece's shade: tiles of their own shades would show it as a patchwork.
       const p = entity.object.position
@@ -272,11 +276,11 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
       const c = tileCentres(tiles)
       for (let k = 0; k < c.length; k += 2) {
         _m.makeTranslation(c[k]!, 0, c[k + 1]!).premultiply(entity.object.matrix)
-        jobs.push({ template, e: Float32Array.from(_m.elements), tone })
+        jobs.push({ template, e: Float32Array.from(_m.elements), tone, shine, material })
       }
     } else {
       const e = Float32Array.from(entity.object.matrix.elements)
-      jobs.push({ template, e, tone: toneOf(e[12]!, e[13]!, e[14]!) })
+      jobs.push({ template, e, tone: toneOf(e[12]!, e[13]!, e[14]!), shine, material })
     }
     const copies = tiles ? tiles.count[0] * tiles.count[1] : 1
     if (want.structure) culledTriangles += template.culled * copies
@@ -300,14 +304,18 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
   }
 
   // --- pass 2: pour each instance in, transformed -------------------------------
-  for (const { template, e, tone } of jobs) {
+  for (const { template, e, tone, shine, material } of jobs) {
     const e0 = e[0]!, e1 = e[1]!, e2 = e[2]!, e4 = e[4]!, e5 = e[5]!, e6 = e[6]!, e8 = e[8]!, e9 = e[9]!, e10 = e[10]!, e12 = e[12]!, e13 = e[13]!, e14 = e[14]!
     // Each piece's own slight shade and cast (levelmaterial.ts), from where it stands (the job's tone): the same every
     // bake, and neighbours differ, so a run of identical blocks stops reading as one flat surface.
     for (const tp of template.parts) {
       const p = packs.get(tp.fine ? 'd' : 's')
       if (!p) continue
-      const layer = surfaceLayer(tp.surface)
+      const field = LOOK_REPLACES.has(tp.surface)
+      const layer = material >= 0 && field ? material : surfaceLayer(tp.surface)
+      // The fields take the piece's shininess; its frames and trims too, but no shinier than FRAME_SHINE_MAX; its light
+      // strips none (engine/look.ts).
+      const partShine = shine === 0 || field ? shine : LOOK_LIGHTS.has(tp.surface) ? 0 : Math.min(shine, shineByte(FRAME_SHINE_MAX))
       const v0 = p.filledVertices
       const pos = p.pos!
       const nrm = p.nrm!
@@ -328,6 +336,8 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
         nrm[n] = Math.round((e0 * nx + e4 * ny + e8 * nz) * 127)
         nrm[n + 1] = Math.round((e1 * nx + e5 * ny + e9 * nz) * 127)
         nrm[n + 2] = Math.round((e2 * nx + e6 * ny + e10 * nz) * 127)
+        // (Its shininess in the normal's spare byte: engine/look.ts. 0, as it always was, when it has none.)
+        nrm[n + 3] = partShine
         uv[(v0 + i) * 2] = tp.uv[i * 2]!
         uv[(v0 + i) * 2 + 1] = tp.uv[i * 2 + 1]!
         p.surf![(v0 + i) * 4] = layer
@@ -349,6 +359,9 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
     g.setAttribute('normal', new THREE.BufferAttribute(p.nrm!, 4, true))
     g.setAttribute('uv', new THREE.BufferAttribute(p.uv!, 2))
     g.setAttribute('aSurface', new THREE.BufferAttribute(p.surf!, 4))
+    // (The normals once more, as all four bytes: the live look's read of a wall's own shininess, engine/look.ts. The same
+    // attribute, so the same buffer on the graphics card: nothing more uploaded.)
+    g.setAttribute('aLook', g.attributes.normal!)
     g.setIndex(new THREE.BufferAttribute(p.idx!, 1))
     g.computeBoundingBox()
     g.computeBoundingSphere()

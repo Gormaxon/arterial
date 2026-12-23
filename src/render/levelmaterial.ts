@@ -208,6 +208,10 @@ export function overrideLevelArrays(color: THREE.Texture, normal: THREE.Texture)
   if ((color as THREE.DataArrayTexture).isDataArrayTexture && (color.image as { data?: unknown }).data instanceof Uint8Array) fillMeans(color as THREE.DataArrayTexture)
 }
 
+/** A wall's own shininess at 100 in the live look (engine/look.ts): its highlight's strength and Phong power. */
+const LIVE_SHINE_SPEC = 0.16
+const LIVE_SHINE_POWER = 30
+
 let hookKey = ''
 let hookPatch: ((shader: unknown) => void) | null = null
 
@@ -223,6 +227,10 @@ function patch(shader: { uniforms: Record<string, THREE.IUniform>; vertexShader:
 
   shader.vertexShader = shader.vertexShader
     .replace('void main() {', `attribute vec4 aSurface;
+// The level's own normals again, all four bytes (engine/bake.ts): the fourth is a wall's own shininess (engine/look.ts),
+// 0 untouched. Anything drawn without it reads (0, 0, 0, 1): 127, past the slider's end, so untouched too.
+attribute vec4 aLook;
+flat varying float vShine;
 flat varying float vLayer;
 flat varying vec2 vTone;
 varying vec3 vPointDiffuse;
@@ -230,6 +238,7 @@ varying vec3 vLavaWorld;
 ${VERTEX_POINT_LIGHTS}
 void main() {
 \tvLayer = aSurface.x;
+\tvShine = floor( aLook.w * 127.0 + 0.5 );
 \tvTone = aSurface.yz / 255.0;`)
     .replace('#include <project_vertex>', `#include <project_vertex>
 \tvLavaWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
@@ -263,6 +272,7 @@ uniform vec3 uMean[ ${LAYERS} ];
 const vec3 uTints[ ${TINTS.length} ] = vec3[]( ${TINTS.map((t) => `vec3( ${t.map((v) => v.toFixed(3)).join(', ')} )`).join(', ')} );
 const float uTintAmount[ ${LAYERS} ] = float[]( ${SURFACE_KEYS.map((k) => (TINT_AMOUNT[k] ?? 0).toFixed(2)).join(', ')} );
 flat varying float vLayer;
+flat varying float vShine;
 flat varying vec2 vTone;
 varying vec3 vPointDiffuse;
 uniform float uLavaTime;
@@ -271,7 +281,12 @@ const int LAVA_LAYER = ${surfaceLayer('lava')};
 ${LAVA_GLSL}
 `
   const normalMaps = chunk.normal_fragment_maps.replace(/texture2D\( normalMap, vNormalMapUv \)/g, 'texture( uNormalArray, vec3( vNormalMapUv + uOffset[ li ], vLayer ) )')
-  const phong = chunk.lights_phong_fragment.replace('= specular;', '= uSpecular[ li ];').replace('= shininess;', '= uShininess[ li ];')
+  // (A wall given its own shininess, 1..101: its slider's 0..100 sets the highlight's strength and tightness, matte at
+  // 0 and a broad satin sheen at 100. Untouched: its surface's own, exactly as before.)
+  const shineOn = 'vShine > 0.5 && vShine < 101.5'
+  const phong = chunk.lights_phong_fragment
+    .replace('= specular;', `= ${shineOn} ? vec3( ${LIVE_SHINE_SPEC.toFixed(3)} * ( vShine - 1.0 ) / 100.0 ) : uSpecular[ li ];`)
+    .replace('= shininess;', `= ${shineOn} ? mix( 2.0, ${LIVE_SHINE_POWER.toFixed(1)}, ( vShine - 1.0 ) / 100.0 ) : uShininess[ li ];`)
   // Highlights from the main light only. Every light's specular term (a normalised half vector, a power, a Fresnel
   // term) is computed per pixel, and on a Chromebook's graphics it was a sixth of the whole frame across five lights.
   // The surfaces' specular is faint, and only the main light's highlight is one you can pick out: the fill light and

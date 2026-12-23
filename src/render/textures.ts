@@ -639,6 +639,10 @@ export type SurfaceKey =
   | 'dark'
   | 'tile'
   | 'padglow'
+  // The materials a wall can be given in the editor (engine/look.ts): only ever there where a level sets one.
+  | 'bunker'
+  | 'darkwall'
+  | 'steelplate'
 
 interface Recipe {
   fn: (x: number, y: number) => { rgb: [number, number, number]; h: number }
@@ -661,6 +665,11 @@ const RECIPES: Record<SurfaceKey, Recipe> = {
   // `LOOKS`. Reusing the metal painter keeps this to one more baked texture rather
   // than a whole new recipe for what is, visually, a light.
   padglow: { fn: metal, scale: 0.3, normalStrength: 1.0 },
+  // The editor's wall materials (engine/look.ts), from the painters the rooms already use: cast concrete a size up and
+  // in deeper relief, the dark paint, the steel sheet in heavier relief. At the same detail per metre as their sources.
+  bunker: { fn: concrete, scale: 0.25, normalStrength: 1.8 },
+  darkwall: { fn: dark, scale: 0.3, normalStrength: 1.5 },
+  steelplate: { fn: metal, scale: 0.3, normalStrength: 1.8 },
 }
 
 /**

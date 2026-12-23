@@ -151,7 +151,10 @@ export class StaticChunks {
     }
     // The depth pass, of the structure alone (its big surfaces are what hide the rest).
     if (geos.structure) {
-      const depth = this.levelMesh(geos.structure.clone(), getLevelDepthMaterial())
+      const dg = geos.structure.clone()
+      // (Depth reads no shininess: engine/look.ts.)
+      dg.deleteAttribute('aLook')
+      const depth = this.levelMesh(dg, getLevelDepthMaterial())
       depth.renderOrder = DEPTH_FIRST
       this.depthScene.add(depth)
       this.merged.depth = depth
@@ -160,6 +163,8 @@ export class StaticChunks {
     // where one does (a draw is a quarter of a millisecond of a Chromebook's processor).
     const both = geos.structure && geos.detail ? mergeGeometries([geos.structure, geos.detail], false) : null
     if (both) {
+      // (Merged, the normals and their four-byte view were made two arrays: one again, as bake.ts makes it.)
+      if (both.attributes.aLook) both.setAttribute('aLook', both.attributes.normal!)
       geos.structure!.dispose()
       geos.detail!.dispose()
       const mesh = this.levelMesh(both, getLevelMaterial())
@@ -333,7 +338,9 @@ export class StaticChunks {
       const q = b.object.quaternion
       // A buildable that cannot be keyed describes itself in full.
       const what = b.bakeKey() ?? JSON.stringify(b.serialize())
-      parts.push(`${what}@${p.x},${p.y},${p.z}/${q.x},${q.y},${q.z},${q.w}/${b.solid ? 1 : 0}`)
+      // (Its own look, engine/look.ts, only where it has one: what it draws as changes with it.)
+      const look = b.wallLook.material !== null || b.wallLook.shine !== null ? `~${b.wallLook.material ?? ''}:${b.wallLook.shine ?? ''}` : ''
+      parts.push(`${what}@${p.x},${p.y},${p.z}/${q.x},${q.y},${q.z},${q.w}/${b.solid ? 1 : 0}${look}`)
     }
     return parts.join(';')
   }

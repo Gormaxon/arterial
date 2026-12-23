@@ -9,6 +9,7 @@
 
 import * as THREE from 'three'
 import { Entity, type EntityDef } from '../engine/entity'
+import { lookOf, type Look } from '../engine/look'
 import type { Part, BoxSpec } from '../prefabs/geometry'
 import type { SurfaceKey } from '../render/textures'
 
@@ -97,8 +98,25 @@ export abstract class Buildable extends Entity {
   /** World-space footprint, used by the editor for selection and gizmo placement. */
   readonly size = new THREE.Vector3(1, 1, 1)
 
+  /**
+   * Its own look as the level or the editor set it (engine/look.ts): a material in place of its parts' own, and how
+   * shiny it is. Both null unless set, and then nothing of it changes or is written.
+   */
+  readonly wallLook: Look
+
   constructor(def: EntityDef) {
     super(def)
+    this.wallLook = lookOf(def.props)
+  }
+
+  override serialize(): EntityDef {
+    const def = super.serialize()
+    if (this.wallLook.material === null && this.wallLook.shine === null) return def
+    const props = { ...(def.props ?? {}) }
+    if (this.wallLook.material !== null) props.material = this.wallLook.material
+    if (this.wallLook.shine !== null) props.shine = this.wallLook.shine
+    def.props = props
+    return def
   }
 
   /**

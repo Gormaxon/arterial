@@ -36,6 +36,12 @@ export function isLookMaterial(v: unknown): v is LookMaterial {
 }
 
 /**
+ * A look's settings in a piece's props. Left out of the bake key (EntityTypeInfo.unbaked): a look is drawn from the level's
+ * data when it loads, so changing one keeps the level's bake (its bounce colour a little old until the next).
+ */
+export const LOOK_PROPS: readonly string[] = ['material', 'shine']
+
+/**
  * The surfaces a material replaces on a piece: its flat fields (a wall's core and plates, a floor's slabs, a block's body).
  * What frames them (the panel frames, the dark trims and joints) and what is set into it or glows on it (a lamp strip, a
  * hazard stripe, an accent trim) keeps its own surface.

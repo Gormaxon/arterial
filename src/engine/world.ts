@@ -548,7 +548,8 @@ export class World {
     this.mist = m && typeof m.color === 'number' && typeof m.density === 'number' ? { color: m.color, density: m.density } : null
 
     if (file.background !== undefined) this.scene.background = new THREE.Color(file.background)
-    if (file.fog) this.scene.fog = new THREE.Fog(file.fog.color, file.fog.near, file.fog.far)
+    // (None is none: the last level's fog stayed on in one that has none of its own.)
+    this.scene.fog = file.fog ? new THREE.Fog(file.fog.color, file.fog.near, file.fog.far) : null
     return Array.isArray(file?.entities) ? file.entities : []
   }
 

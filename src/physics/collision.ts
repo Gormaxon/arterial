@@ -208,6 +208,8 @@ export interface CollisionChunk {
    * building, so the triangle indices it reports are in BVH order; this maps them back.
    */
   geometryIndex: ArrayLike<number>
+  /** Its corners' places, summed: for `signature`. */
+  corners: number
 }
 
 /**
@@ -253,7 +255,12 @@ export class CollisionSystem {
     geometry.computeBoundingBox()
     const bvh = new MeshBVH(geometry)
     // Read the index AFTER building: MeshBVH is what creates and permutes it.
-    const chunk: CollisionChunk = { id: this.nextChunkId++, bounds: geometry.boundingBox!.clone(), bvh, movementOnly, owners, geometryIndex: geometry.index!.array }
+    const chunk: CollisionChunk = { id: this.nextChunkId++, bounds: geometry.boundingBox!.clone(), bvh, movementOnly, owners, geometryIndex: geometry.index!.array, corners: 0 }
+    // (Every corner's place summed in any order: a wall moved inside its cell, the cell's box and count the same, is a change.)
+    const at = geometry.getAttribute('position')
+    let sum = 0
+    for (let i = 0; i < at.count; i++) sum = (sum + Math.imul(Math.round(at.getX(i) * 100) * 73856093 ^ Math.round(at.getY(i) * 100) * 19349663 ^ Math.round(at.getZ(i) * 100) * 83492791, 0x9e3779b1)) | 0
+    chunk.corners = sum
     this.chunkMap.set(key, chunk)
     this.chunkById.set(chunk.id, chunk)
     this.listChunks()
@@ -272,7 +279,7 @@ export class CollisionSystem {
    */
   get signature(): string {
     this.sig ??= [...this.chunkMap.entries()]
-      .map(([k, c]) => `${k}:${c.geometryIndex.length}:${c.bounds.min.toArray().map((v) => v.toFixed(2))}:${c.bounds.max.toArray().map((v) => v.toFixed(2))}`)
+      .map(([k, c]) => `${k}:${c.geometryIndex.length}:${c.corners}:${c.bounds.min.toArray().map((v) => v.toFixed(2))}:${c.bounds.max.toArray().map((v) => v.toFixed(2))}`)
       .sort()
       .join('|')
     return this.sig

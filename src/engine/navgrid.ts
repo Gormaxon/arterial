@@ -31,6 +31,14 @@ export const NAV_CELL = 1
 /** How far over the floor (metres) walls are looked for, and the step up or down a man can take between two cells. */
 const KNEE = 0.5
 const STEP = 0.6
+/**
+ * Two floors further apart than a step may still be one stair: up to this far, the floor is looked for between them too
+ * (CLIMB_PROBES places), and they are joined if it climbs a step at a time. (Asked only at the squares' middles, a stair
+ * at 0.55 a metre in 0.18 risers rose three risers across one pair and four, 0.72, across the next: cut there, and with
+ * it every way up. The user, 2026-12-24: "the enemies below you will just go below the platform to the closest point".)
+ */
+const CLIMB = 1.3
+const CLIMB_PROBES = 3
 /** Room a man needs over a floor for it to be one he can stand on (metres). */
 const HEAD = 1.8
 /** At most this many floors one over another in a square, and surfaces a column is looked down through for them. */
@@ -187,6 +195,19 @@ export class NavGrid {
     for (let c = 0; c < cells; c++) for (let l = 0; l < count[c]!; l++) floor[l * cells + c] = found[c * MAX_LAYERS + l]!
     const side = new Uint8Array(nodes)
     const link = new Int8Array(nodes * 4).fill(-1)
+    // Does the floor climb from `fa` to `fb`, the next square along, a step at a time?
+    const climbs = (ax: number, az: number, dx: number, dz: number, fa: number, fb: number): boolean => {
+      const up = Math.max(fa, fb)
+      let was = fa
+      for (let i = 1; i <= CLIMB_PROBES; i++) {
+        const k = (i / (CLIMB_PROBES + 1)) * NAV_CELL
+        _o.set(b.min.x + (ax + 0.5) * NAV_CELL + dx * k, up + KNEE, b.min.z + (az + 0.5) * NAV_CELL + dz * k)
+        const hit = this.collision.raycast(_o, _down, KNEE + CLIMB + 0.1)
+        if (!hit || (hit.face?.normal.y ?? 0) <= 0.5 || Math.abs(hit.point.y - was) > STEP) return false
+        was = hit.point.y
+      }
+      return Math.abs(fb - was) <= STEP
+    }
     // Which floor next door each floor crosses to: the one within a step of it (the nearest), with no wall between at
     // his knees (faces turned either way: a wall's face is only met from in front of it, and one cast seeing both is
     // half the casts of looking from each end).
@@ -194,7 +215,7 @@ export class NavGrid {
       for (let la = 0; la < count[c]!; la++) {
         const fa = floor[la * cells + c]!
         let lb = -1
-        let best = STEP
+        let best = CLIMB
         for (let l = 0; l < count[n]!; l++) {
           const d = Math.abs(floor[l * cells + n]! - fa)
           if (d <= best) {
@@ -203,7 +224,9 @@ export class NavGrid {
           }
         }
         if (lb < 0) continue
-        const y = Math.max(fa, floor[lb * cells + n]!) + KNEE
+        const fb = floor[lb * cells + n]!
+        if (best > STEP && !climbs(ax, az, dx, dz, fa, fb)) continue
+        const y = Math.max(fa, fb) + KNEE
         _o.set(b.min.x + (ax + 0.5) * NAV_CELL, y, b.min.z + (az + 0.5) * NAV_CELL)
         _d.set(dx, 0, dz)
         if (this.collision.raycast(_o, _d, NAV_CELL, THREE.DoubleSide)) continue
@@ -361,13 +384,43 @@ export class NavGrid {
       if (!this.current) return
     }
     this.sinceFill += dt
-    // (You, mid-jump, are over the floor you left: any height over it is still yours.)
-    const goalNode = this.nodeAt(goal.x, goal.y, goal.z, Infinity)
+    const goalNode = this.goalNode(goal)
     if (!this.filling) {
       if (goalNode < 0 || (goalNode === this.target && this.sinceFill < 1 / FIELD_HZ)) return
       this.beginFill(goalNode, solids)
     }
     this.fill(until)
+  }
+
+  /**
+   * The floor the way to you leads to: of the squares round you, the one nearest under your feet that can be walked to
+   * from beside it — so at the edge of a walkway (the square's middle past it) it is the walkway, not the floor below;
+   * on a crate or a rail, the floor beside it; and mid-jump, the floor you left.
+   */
+  private goalNode(at: THREE.Vector3): number {
+    let best = Infinity
+    let node = -1
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const n = this.nodeAt(at.x + dx * NAV_CELL, at.y, at.z + dz * NAV_CELL, Infinity)
+        if (n < 0) continue
+        const o = n * 4
+        if (this.link[o]! < 0 && this.link[o + 1]! < 0 && this.link[o + 2]! < 0 && this.link[o + 3]! < 0) continue
+        const score = Math.max(0, at.y - this.floor[n]! - 0.3) + (dx || dz ? 0.8 + 0.2 * (Math.abs(dx) + Math.abs(dz)) : 0)
+        if (score < best) {
+          best = score
+          node = n
+        }
+      }
+    }
+    return node >= 0 ? node : this.nodeAt(at.x, at.y, at.z, Infinity)
+  }
+
+  /** Is `p` on the grid with no way to you at all (you are up where nothing walks to)? */
+  cutOff(p: THREE.Vector3): boolean {
+    if (!this.fieldReady) return false
+    const a = this.nodeAt(p.x, p.y, p.z)
+    return a >= 0 && this.dist[a] === UNREACHED
   }
 
   private beginFill(goal: number, solids: Iterable<{ solid: boolean; aabb: THREE.Box3 }>): void {

@@ -661,6 +661,38 @@ export class NavGrid {
     return s > 0 ? Math.min(to, Math.max(from, stop)) : Math.max(to, Math.min(from, stop))
   }
 
+  /**
+   * A step from (fx, fz) to `to` by a body `r` metres in half-width, at height `y`: `to` moved clear of the walls standing
+   * inside the square it is in, by `most` metres at the most, and while it is not clear of one yet, no further along it.
+   * `wallStop` asks only of what is ahead, and a square is crossed into if its middle is open: going along a thin wall's
+   * line, a man came in by its end and went on inside it, a metre and more (the cloaker, 2026-12-24). He goes round the end.
+   */
+  besideWalls(fx: number, fz: number, to: { x: number; z: number }, y: number, r: number, most: number): void {
+    if (!this.ready) return
+    const n = this.nodeAt(to.x, y, to.z)
+    if (n < 0) return
+    const c = n % this.cells
+    const ox = this.offWalls(n * 4 + PX, n * 4 + NX, this.minX + ((c % this.nx) + 0.5) * NAV_CELL, to.x, r)
+    const oz = this.offWalls(n * 4 + PZ, n * 4 + NZ, this.minZ + (Math.floor(c / this.nx) + 0.5) * NAV_CELL, to.z, r)
+    if (ox === 0 && oz === 0) return
+    const px = Math.min(most, Math.max(-most, ox))
+    const pz = Math.min(most, Math.max(-most, oz))
+    if (Math.abs(oz - pz) > 0.02) to.x = fx
+    if (Math.abs(ox - px) > 0.02) to.z = fz
+    to.x += px
+    to.z += pz
+  }
+
+  /** How far a body `r` in half-width at `at` is from clear of the walls on two facing sides of a square with its middle at `mid` (between them, in a gap narrower than it is). */
+  private offWalls(plus: number, minus: number, mid: number, at: number, r: number): number {
+    const up = this.wall[plus]!
+    const down = this.wall[minus]!
+    const hi = up < NAV_CELL * 0.5 ? mid + up - r : Infinity
+    const lo = down < NAV_CELL * 0.5 ? mid - down + r : -Infinity
+    if (lo > hi) return (lo + hi) / 2 - at
+    return at > hi ? hi - at : at < lo ? lo - at : 0
+  }
+
   /** How many cells it is to you from `p`, on the field (Infinity: not on it). */
   distanceAt(p: THREE.Vector3): number {
     if (!this.fieldReady) return Infinity

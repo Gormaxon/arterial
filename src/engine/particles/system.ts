@@ -14,10 +14,14 @@
  * born and uploads only what was born this frame; idle styles are switched off; effects
  * far from the camera are not fired at all, and emitters out of range do not emit; and the
  * whole system thins out under the GPU budget (`density`) rather than dropping frames.
+ *
+ * An effect that burns or flashes says what light it throws (EffectDef.light), and throws it wherever it is fired or
+ * streamed: a level's fire barrel lights its corner, a gun's muzzle the wall beside it (`lights`: livelights.ts).
  */
 
 import * as THREE from 'three'
 import type { EventBus } from '../events'
+import { liveSource, type LiveLights, type LiveSource } from '../livelights'
 import { addLive } from '../../render/live'
 import { floorHitTime, trajectory } from './curves'
 import { Batch, FireballBatch, MIXED_BLENDING, SpriteBatch, StreakBatch, STRIDE, TracerBatch, type SharedUniforms } from './batches'
@@ -65,6 +69,10 @@ export class ParticleEmitter {
   floor: number | null = null
   /** Fractional particles owed, per layer. */
   readonly carry: number[] = []
+  /** The light its effect throws, if it throws any. */
+  light: LiveSource | null = null
+  /** Where in its flicker it is: no two flames waver together. */
+  readonly phase = Math.random() * 100
 
   constructor(public effect: string) {}
 }
@@ -76,6 +84,7 @@ const _end = new THREE.Vector3()
 const _wp = new THREE.Vector3()
 const _wd = new THREE.Vector3()
 const _deathAt = new THREE.Vector3()
+const _lightAt = new THREE.Vector3()
 /** Reused for every stream, so emitters allocate nothing per frame. */
 const _streamOpts: FireOptions = {}
 const UP = new THREE.Vector3(0, 1, 0)
@@ -84,6 +93,14 @@ const NO_OPTS: FireOptions = {}
 const _evOpts: FireOptions = {}
 /** Seconds a tracer takes to burn out after its round has stopped (see endTracer; the shader knows it too). */
 export const TRACER_LINGER = 0.09
+
+/** A tracer whose effect throws a light, and that light flying with it. */
+interface Flight {
+  handle: number
+  light: LiveSource
+  readonly vel: THREE.Vector3
+  left: number
+}
 
 /** Stochastic rounding: a count of 0.3 is one particle three times in ten. */
 function roundCount(x: number): number {
@@ -121,6 +138,8 @@ export class ParticleWorld {
   density = 1
   /** The particle clock, seconds. Only ever moves forward; rebased now and then to keep float precision. */
   time = 0
+  /** Where its effects' own light goes: the world's (null: they throw none). */
+  readonly lights: LiveLights | null
 
   private readonly shared: SharedUniforms
   private readonly batches: Record<Exclude<ParticleStyle, 'chunk'>, Batch>
@@ -131,7 +150,8 @@ export class ParticleWorld {
   private readonly emitters = new Set<ParticleEmitter>()
   private seenView = false
 
-  constructor(scene: THREE.Scene, events: EventBus, capacity: Partial<ParticleCapacity> = {}) {
+  constructor(scene: THREE.Scene, events: EventBus, capacity: Partial<ParticleCapacity> = {}, lights: LiveLights | null = null) {
+    this.lights = lights
     const cap = { ...DEFAULT_CAPACITY, ...capacity }
     this.shared = { uTime: { value: 0 }, uRamp: { value: this.ramps.texture } }
     // The sprite styles (smoke, dust, glow) share one batch and one draw (batches.ts MIXED_BLENDING), each particle drawn
@@ -205,6 +225,13 @@ export class ParticleWorld {
     if (!fx) return false
     if (this.seenView && at.distanceToSquared(this.focus) > fx.cullDistanceSq) return false
     const intensity = opts.intensity ?? 1
+    const l = fx.def.light
+    if (l?.seconds && this.lights && delay <= 0) {
+      _lightAt.copy(at)
+      _lightAt.y += l.up ?? 0
+      if (l.along && opts.dir) _lightAt.addScaledVector(opts.dir, l.along)
+      this.lights.flash(_lightAt, fx.lightColor!, pick(l.peak, intensity, 0), l.reach, l.seconds)
+    }
     const mult = (opts.count ?? 1) * this.density
     for (const layer of fx.layers) {
       const d = layer.def
@@ -226,6 +253,8 @@ export class ParticleWorld {
 
   removeEmitter(e: ParticleEmitter): void {
     this.emitters.delete(e)
+    if (e.light) this.lights?.drop(e.light)
+    e.light = null
   }
 
   get emitterCount(): number {
@@ -263,7 +292,37 @@ export class ParticleWorld {
     r[o + 14] = muzzle.z
     r[o + 15] = pick(layer.def.alpha, 1, 1)
     b.lastDeath = Math.max(b.lastDeath, this.time + life)
+    const glow = fx!.def.light
+    if (glow && this.lights) {
+      const f = this.flightSpare.pop() ?? { handle: 0, light: liveSource(0, 0), vel: new THREE.Vector3(), left: 0 }
+      f.handle = handle
+      f.left = life
+      f.vel.copy(vel)
+      f.light.position.copy(from)
+      f.light.color.copy(fx!.lightColor!)
+      f.light.intensity = pick(glow.peak, 1, 0)
+      f.light.distance = glow.reach
+      this.lights.hold(f.light, true)
+      this.flights.push(f)
+    }
     return handle
+  }
+  private readonly flights: Flight[] = []
+  private readonly flightSpare: Flight[] = []
+
+  /** Every bolt's light on with it, and out with it (`handle`: that one, now). */
+  private fly(dt: number, handle?: number): void {
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i]!
+      f.left -= dt
+      if (f.left > 0 && f.handle !== handle) {
+        f.light.position.addScaledVector(f.vel, dt)
+        continue
+      }
+      this.lights!.drop(f.light)
+      this.flightSpare.push(f)
+      this.flights.splice(i, 1)
+    }
   }
 
   /**
@@ -271,6 +330,7 @@ export class ParticleWorld {
    * not given). The head flies on to there — the drawing can be a frame behind the simulation — and stops.
    */
   endTracer(handle: number, flight?: number): void {
+    if (this.flights.length > 0) this.fly(0, handle)
     const b = this.batches.tracer
     const slot = b.slotOf(handle)
     if (slot < 0) return
@@ -534,6 +594,7 @@ export class ParticleWorld {
       camera.getWorldPosition(this.focus)
       this.seenView = true
     }
+    if (this.flights.length > 0) this.fly(dt)
     if (this.emitters.size > 0) this.emitters.forEach(this.streamEach, this)
     for (let i = 0; i < this.chunkList.length; i++) {
       const pool = this.chunkList[i]!
@@ -583,6 +644,7 @@ export class ParticleWorld {
   }
 
   private stream(e: ParticleEmitter, dt: number): void {
+    if (e.light) e.light.intensity = 0
     if (!e.active || e.rate <= 0) return
     const fx = this.effects.get(e.effect)
     if (!fx) return
@@ -598,6 +660,7 @@ export class ParticleWorld {
       e.carry.length = 0
       return
     }
+    if (fx.def.light && this.lights) this.shine(e, fx)
     const opts = _streamOpts
     opts.dir = _wd
     opts.intensity = e.intensity
@@ -621,8 +684,22 @@ export class ParticleWorld {
     }
   }
 
+  /** A stream's light, where it is now (_wp, _wd): wavering, and stronger the more there is of it. */
+  private shine(e: ParticleEmitter, fx: CompiledEffect): void {
+    const l = fx.def.light!
+    const s = (e.light ??= this.lights!.hold({ position: new THREE.Vector3(), color: fx.lightColor!, intensity: 0, distance: l.reach }))
+    s.position.copy(_wp)
+    s.position.y += l.up ?? 0
+    if (l.along) s.position.addScaledVector(_wd, l.along)
+    const t = this.time + e.phase
+    const waver = 0.5 + 0.5 * Math.sin(t * 13.7) * Math.sin(t * 8.3 + 1.7)
+    s.intensity = pick(l.peak, e.intensity, 0) * Math.min(1.5, e.rate) * (1 - (l.flicker ?? 0) * waver)
+  }
+
   /** Everything gone at once (a respawn, a level load). Emitters stay: they belong to their entities. */
   clear(): void {
+    this.fly(Infinity)
+    this.lights?.clear()
     for (const b of this.batchList) b.clear()
     for (const pool of this.chunkList) pool.clear()
     this.activeCount = 0

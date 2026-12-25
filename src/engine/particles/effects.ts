@@ -152,8 +152,25 @@ export interface LayerDef {
   onDeath?: { effect: string; chance?: number; minRise?: number }
 }
 
+/** The light an effect throws on what is round it: one of the world's live lights (livelights.ts). */
+export interface EffectLight {
+  color: THREE.ColorRepresentation
+  /** Its strength at its brightest, candela. */
+  peak: Range
+  /** How far it reaches, metres. */
+  reach: number
+  /** A burst's, seconds from its brightest to nothing. Left out, a burst throws none and only a stream does, for as long as it streams. */
+  seconds?: number
+  /** How far a stream's wavers, as a flame does: 0 steady, 1 all the way out and back. */
+  flicker?: number
+  /** Where it is from the origin: this far up, and this far along the way it is thrown. */
+  up?: number
+  along?: number
+}
+
 export interface EffectDef {
   layers: LayerDef[]
+  light?: EffectLight
   /** Not fired at all farther than this from the camera. Default 150 m. */
   cullDistance?: number
   /** Shown in the editor's effect list. */
@@ -173,6 +190,8 @@ export interface CompiledEffect {
   def: EffectDef
   layers: CompiledLayer[]
   cullDistanceSq: number
+  /** Its light's colour, made once. */
+  lightColor: THREE.Color | null
 }
 
 const DEFAULT_MODEL: Record<ParticleStyle, string> = {
@@ -303,7 +322,7 @@ export class EffectRegistry {
     for (let i = rows.length; i < old.length; i++) rows.push(old[i]!)
     this.rows.set(name, rows)
     const cull = def.cullDistance ?? 150
-    const compiled: CompiledEffect = { name, def, layers, cullDistanceSq: cull * cull }
+    const compiled: CompiledEffect = { name, def, layers, cullDistanceSq: cull * cull, lightColor: def.light ? new THREE.Color(def.light.color) : null }
     this.effects.set(name, compiled)
     return compiled
   }

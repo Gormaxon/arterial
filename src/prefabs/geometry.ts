@@ -95,6 +95,31 @@ export interface Part {
   shaped?: boolean
 }
 
+/** Texture coordinates past any tube's length: the whole face is a lit lens (render/rt/bake/tier.ts, the lamp's glow). */
+export const LENS_UV = 100
+
+/** A `lava` piece as a lamp's lens, lit all over, where one shaped as a tube is lit along its middle (the ceiling's). */
+export function lens(p: Part): Part {
+  const uv = p.geometry.attributes.uv as THREE.BufferAttribute
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, LENS_UV, LENS_UV)
+  return p
+}
+
+/** The tube the lamp's glow is drawn for (render/rt/rttextures.ts RT_LAMP_GLSL): its length and width in metres, and the glow's texture units in one. */
+const TUBE = { long: 3.4, wide: 0.2, perMetre: 0.16 }
+
+/** A `lava` box as a ceiling's tube, lit along its middle and dying at its ends, whichever way it lies and whatever its size. */
+export function tube(p: Part, along: 'x' | 'z'): Part {
+  const pos = p.geometry.attributes.position as THREE.BufferAttribute
+  const uv = p.geometry.attributes.uv as THREE.BufferAttribute
+  p.geometry.computeBoundingBox()
+  const { min, max } = p.geometry.boundingBox!
+  const across = along === 'x' ? 'z' : 'x'
+  const at = (i: number, axis: 'x' | 'z'): number => ((axis === 'x' ? pos.getX(i) : pos.getZ(i)) - min[axis]) / Math.max(max[axis] - min[axis], 1e-6)
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, at(i, along) * TUBE.long * TUBE.perMetre, at(i, across) * TUBE.wide * TUBE.perMetre)
+  return p
+}
+
 /** A slab placed by FRACTIONS of the prefab's width, height and depth, from its back-left-bottom. */
 export type Place = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, surface: SurfaceKey) => Part
 

@@ -19,6 +19,7 @@ export { Entity, num, str, bool, vec3, vec3List, type EntityDef } from './engine
 export { EventBus, type Listener } from './engine/events'
 export { StaticChunks, CELL_SIZE, DETAIL_RANGE, type SyncStats } from './engine/chunks'
 export { LightPool, POINT_LIGHT_BUDGET, type PointSource } from './engine/lightpool'
+export { LiveLights, liveSource, LIVE_LIGHTS, type LiveSource } from './engine/livelights'
 export { StaticBatches, BatchSlot } from './engine/batches'
 export { CutsceneSystem, PLAY_PREFIX, type CutsceneDef, type CutsceneStep, type Caption } from './engine/cutscene'
 export { QuestSystem, START_PREFIX, type QuestDef, type ObjectiveDef, type QuestNotice } from './engine/quests'

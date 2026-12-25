@@ -368,10 +368,12 @@ let depthMaterial: THREE.MeshBasicMaterial | null = null
 export function getLevelDepthMaterial(): THREE.MeshBasicMaterial {
   if (depthMaterial) return depthMaterial
   depthMaterial = new THREE.MeshBasicMaterial({ colorWrite: false })
-  // A hair behind the shaded pass, so the shaded surface always passes the depth test however the two programs round.
+  // A hair behind the shaded pass, so the shaded surface always passes the depth test however the two programs round. (A
+  // wall seen square on has no slope to add to it, and each of its plates rounds its own way: at one unit whole plates of
+  // it were black.)
   depthMaterial.polygonOffset = true
   depthMaterial.polygonOffsetFactor = 1
-  depthMaterial.polygonOffsetUnits = 1
+  depthMaterial.polygonOffsetUnits = 8
   return depthMaterial
 }
 

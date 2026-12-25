@@ -112,6 +112,7 @@ export class LightPool {
 
   /** Hand the lights to the sources nearest `camera`. Call once a frame. */
   update(camera: THREE.Vector3, dt = 1 / 60): void {
+    if (this.slots.length === 0) return
     if (this.sources.length <= this.slots.length) {
       // Fixed assignment: only keep the values in step with the sources, which an editor may change.
       for (const slot of this.slots) this.apply(slot)

@@ -41,6 +41,8 @@ compiled down) and on the GPU, and that buys it a lot:
 - Baked, streamed static level (`StaticChunks`): the level is cut into cells, each baked into merged meshes and
   collision with hidden faces culled; cells are built as the camera nears them and let go as it leaves.
 - Point-light pool: as many placed lights as you like, the nearest few lent real lights each frame.
+- Live lights: flashes, flames and glows that light what is round them (`LiveLights`), from a few real lights that are
+  always there, so a shot never makes three.js build its shaders again. An effect throws one by naming a `light`.
 - Static batching: small props drawn as one mesh per material, with pieces that can still be knocked out.
 - Particle engine: GPU-analytic batches (soft, smoke, glow, streak, tracer, fireball) plus CPU chunk pools for
   debris; effects are named data, fired by name, streamed by emitters or triggered by events.

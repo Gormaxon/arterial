@@ -12,6 +12,7 @@ import { Entity, type EntityDef } from './entity'
 import { EventBus } from './events'
 import { StaticChunks, type SyncStats } from './chunks'
 import { LightPool } from './lightpool'
+import { LiveLights } from './livelights'
 import { ParticleWorld } from './particles'
 import { StaticBatches } from './batches'
 import { CollisionSystem, type DynamicBody } from '../physics/collision'
@@ -239,12 +240,14 @@ export class World {
   readonly statics = new StaticChunks(this.scene, this.collision)
   /** The pool that lends a few real lights to the nearest placed ones (see lightpool.ts). */
   readonly lights = new LightPool(this.scene)
+  /** What lights things as it happens: flashes, blasts, beacons, flames, eyes (see livelights.ts). */
+  readonly live = new LiveLights(this.scene)
   /**
    * Every particle in the level — dust, smoke, sparks, flame, tracers, rubble — drawn by the
    * engine in one draw call per style (see particles/system.ts). Effects are fired by name:
    * from code, from an `fx` event on the bus, or by an `emitter` entity placed in the level.
    */
-  readonly particles = new ParticleWorld(this.scene, this.events)
+  readonly particles = new ParticleWorld(this.scene, this.events, {}, this.live)
   /** Small props (the breakables) drawn as one mesh per material rather than a few draw calls each (batches.ts). */
   readonly batches = new StaticBatches(this.scene)
   /**

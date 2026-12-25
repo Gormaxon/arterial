@@ -64,6 +64,58 @@ export function clearBakeCache(): void {
   boxTemplates.clear()
 }
 
+/**
+ * Each flat face's triangles turned so that all of them end on one corner. The last corner is what names a face to the
+ * drawing and to the rays (render/rt/rttextures.ts: where in its picture the face starts, and which way round it lies), so a
+ * face whose triangles ended on two showed two pictures, and a line across it where they met. A box's share their last
+ * corner as three makes them; a shaped part's fan out from their first. In place; the triangles stay as they wind.
+ */
+export function endOnOneCorner(index: Uint32Array | Uint16Array, pos: ArrayLike<number>, uv: ArrayLike<number>): void {
+  // (The same corner of the same face: the same place, and the same place in the picture.)
+  const same = (a: number, b: number): boolean => a === b || (pos[a * 3] === pos[b * 3] && pos[a * 3 + 1] === pos[b * 3 + 1] && pos[a * 3 + 2] === pos[b * 3 + 2] && uv[a * 2] === uv[b * 2] && uv[a * 2 + 1] === uv[b * 2 + 1])
+  const faceOf = (t: number, out: number[]): void => {
+    const a = index[t]! * 3, b = index[t + 1]! * 3, c = index[t + 2]! * 3
+    const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!
+    const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1
+    out[0] = x / l
+    out[1] = y / l
+    out[2] = z / l
+  }
+  const n0 = [0, 0, 0], n1 = [0, 0, 0]
+  for (let t = 0; t < index.length; ) {
+    // The run of triangles from here that lie in one plane, each on the last by an edge, with a corner that is in all of them.
+    faceOf(t, n0)
+    let shared = [index[t + 2]!, index[t]!, index[t + 1]!]
+    let end = t + 3
+    for (; end < index.length; end += 3) {
+      faceOf(end, n1)
+      if (n0[0]! * n1[0]! + n0[1]! * n1[1]! + n0[2]! * n1[2]! < 0.9999) break
+      const mine = [index[end]!, index[end + 1]!, index[end + 2]!]
+      const last = [index[end - 3]!, index[end - 2]!, index[end - 1]!]
+      if (mine.filter((v) => last.some((w) => same(v, w))).length < 2) break
+      const still = shared.filter((v) => mine.some((w) => same(v, w)))
+      if (!still.length) break
+      shared = still
+    }
+    if (end > t + 3) {
+      for (let k = t; k < end; k += 3) {
+        const a = index[k]!, b = index[k + 1]!, c = index[k + 2]!
+        if (same(a, shared[0]!)) {
+          index[k] = b
+          index[k + 1] = c
+          index[k + 2] = a
+        } else if (same(b, shared[0]!)) {
+          index[k] = c
+          index[k + 1] = a
+          index[k + 2] = b
+        }
+      }
+    }
+    t = end
+  }
+}
+
 /** Build a buildable's template: its parts face-culled and compacted to just the vertices they use. */
 function makeTemplate(entity: Buildable): Template {
   const parts = entity.buildParts()
@@ -127,6 +179,7 @@ function templateOf(parts: import('../prefabs/geometry').Part[]): Template {
       if (z > maxZ) maxZ = z
     }
     for (let i = 0; i < count; i++) tp.index[i] = remap[index ? index.getX(i) : i]!
+    endOnOneCorner(tp.index, tp.pos, tp.uv)
     tp.fine = Math.max(maxX - minX, maxY - minY, maxZ - minZ) < DETAIL_SIZE && !part.core
     triangles += count / 3
     out.push(tp)

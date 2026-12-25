@@ -97,6 +97,18 @@ export abstract class Buildable extends Entity {
   molten = false
   /** World-space footprint, used by the editor for selection and gizmo placement. */
   readonly size = new THREE.Vector3(1, 1, 1)
+  /** It takes up no room: an effect with nothing built round it, a point that something comes out of. */
+  get bodiless(): boolean {
+    return false
+  }
+  /** It is water on a floor. */
+  get water(): boolean {
+    return false
+  }
+  /** Whether the two may be in one place (the editor keeps all others out of each other): water lies under what is not solid. */
+  mayShare(other: Buildable): boolean {
+    return this.bodiless || other.bodiless || (this.water && !other.solid) || (other.water && !this.solid)
+  }
 
   /**
    * Its own look as the level or the editor set it (engine/look.ts): a material in place of its parts' own, and how

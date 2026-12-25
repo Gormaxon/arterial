@@ -25,6 +25,11 @@ prepareLevelMaterial(renderer)
 applySky(world.scene)
 // The baked level's depth goes down first, as part of the scene (StaticChunks.depthScene): add it once.
 world.scene.add(world.statics.depthScene)
+// What the graphics chip has is not kept in the page as well: after a lost context it is built again.
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  world.statics.invalidateRender()
+  world.batches.invalidateRender()
+})
 // The world's lights, sent to the graphics chip once a frame in one block every lit shader reads (render/lightblock.ts).
 const lightBlock = new LightBlock(renderer, world.scene)
 

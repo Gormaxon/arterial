@@ -60,6 +60,15 @@ export function setBatchRangeListener(fn: ((slot: BatchSlot, start: number, coun
 }
 
 /**
+ * Told as a batch's positions, and its index, go onto the graphics chip, each while its new buffer is still bound: for who
+ * draws the batch's shape once more (its depth laid first: render/rt/bake/tier.ts), from these same buffers.
+ */
+let sentListener: ((geometry: THREE.BufferGeometry, what: 'position' | 'index') => void) | null = null
+export function setBatchSentListener(fn: ((geometry: THREE.BufferGeometry, what: 'position' | 'index') => void) | null): void {
+  sentListener = fn
+}
+
+/**
  * Is a placer shown: it and what it hangs from (a rack's guns hang from its models' group, hidden while the room cannot
  * be seen, and from the rack, hidden when it is shattered).
  */
@@ -82,7 +91,10 @@ export class BatchSlot {
 
   constructor(
     readonly batch: MaterialBatch,
-    /** Indexed geometry in the owner's space. Owned by the slot from here on (disposed on removal). */
+    /**
+     * Indexed geometry in the owner's space: only read, and disposed with the slot. Props that are the very same may hand in
+     * the one (entities/prefab.ts): the batch is merged from copies of it, and it is never on the graphics chip itself.
+     */
     readonly geometry: THREE.BufferGeometry,
     /** What places it in the world (its matrixWorld is used). */
     readonly placer: THREE.Object3D,
@@ -193,7 +205,20 @@ class MaterialBatch {
       }
       merged.index.setUsage(THREE.DynamicDrawUsage)
       boundSphere(merged)
+      merged.boundingBox = boundBox(merged, new THREE.Box3())
+      // Its vertices are the graphics chip's alone once they are there, as the level's are (chunks.ts): a hundred megabytes of
+      // a big level's props lay here unread. What they are merged from stays (the slots'), and the index, whose runs are
+      // collapsed and put back. (So it cannot be ray-cast: the collision answers that.)
+      for (const name in merged.attributes) {
+        const a = merged.attributes[name] as THREE.BufferAttribute
+        a.onUpload(() => {
+          if (name === 'position') sentListener?.(merged, 'position')
+          ;(a as unknown as { array: unknown }).array = null
+        })
+      }
+      merged.index.onUpload(() => sentListener?.(merged, 'index'))
       const mesh = new THREE.Mesh(merged, this.material)
+      mesh.raycast = () => {}
       // Already in world space; it never moves as an object.
       mesh.matrixAutoUpdate = false
       mesh.name = 'static-batch'
@@ -348,6 +373,14 @@ export class StaticBatches {
         await slice()
       } else b.syncShown()
     }
+  }
+
+  /**
+   * Every batch merged again, now: for when the graphics chip has lost them (its context lost and given back), their
+   * vertices being nowhere else.
+   */
+  invalidateRender(): void {
+    for (const b of this.batchList) b.rebuild(this.cells)
   }
 
   /** Frames since the props' matrices were last checked for a move. */

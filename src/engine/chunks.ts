@@ -124,6 +124,8 @@ export class StaticChunks {
   private version = 0
   private mergedVersion = -1
   private readonly merged: { structure: THREE.Mesh | null; detail: THREE.Mesh | null; depth: THREE.Mesh | null } = { structure: null, detail: null, depth: null }
+  /** How many triangles the merged level has, by layer, and how many were never made (covered faces). */
+  private readonly mergedCount = { structure: 0, detail: 0, culled: 0 }
 
   /** Is the level drawn merged right now? */
   get isMerged(): boolean {
@@ -131,11 +133,27 @@ export class StaticChunks {
   }
 
   /**
+   * Whether the level's own geometry is drawn at all. Off, its cells are solid and no more: nothing of them is made to be
+   * seen, and what was made is let go — for a game that draws the level some other way (from a bake of it), which was
+   * holding all of its walls here three times over (cells, merged, depth: 118 MB in SANGUINE's largest level) and was held
+   * up while they were made. On again, it is made as it is wanted; `ready` makes it all.
+   */
+  get drawn(): boolean {
+    return this.isDrawn
+  }
+  set drawn(on: boolean) {
+    if (on === this.isDrawn) return
+    this.isDrawn = on
+    if (!on) this.invalidateRender()
+  }
+  private isDrawn = true
+
+  /**
    * Draw the level merged (see MERGE_MAX_CELLS), baked afresh if its cells have changed since; or each cell as itself,
    * where merging is not allowed or the level is too big. Cheap to call every frame when nothing has changed.
    */
   mergeNow(): void {
-    if (!this.mergeAllowed || this.cellList.length === 0 || this.cellList.length > MERGE_MAX_CELLS) {
+    if (!this.isDrawn || !this.mergeAllowed || this.cellList.length === 0 || this.cellList.length > MERGE_MAX_CELLS) {
       this.unmerge()
       return
     }
@@ -148,6 +166,8 @@ export class StaticChunks {
       const baked = bakeCell(all, this.indexOf, this.layerWant(layer))
       const l = baked.layers[0]
       if (l) geos[layer] = l.geometry
+      this.mergedCount[layer] = baked.renderTriangles
+      if (layer === 'structure') this.mergedCount.culled = baked.culledTriangles
     }
     // The depth pass, of the structure alone (its big surfaces are what hide the rest).
     if (geos.structure) {
@@ -255,15 +275,15 @@ export class StaticChunks {
     for (const c of this.cellList) n += pick(c)
     return n
   }
-  /** Triangles of the render geometry that is built right now. */
+  /** Triangles of the render geometry that is built right now: the merged level's, or its cells'. */
   get renderTriangles(): number {
-    return this.sum((c) => c.structureTriangles + c.detailTriangles)
+    return this.isMerged ? this.mergedCount.structure + this.mergedCount.detail : this.sum((c) => c.structureTriangles + c.detailTriangles)
   }
   get detailTriangles(): number {
-    return this.sum((c) => c.detailTriangles)
+    return this.isMerged ? this.mergedCount.detail : this.sum((c) => c.detailTriangles)
   }
   get culledTriangles(): number {
-    return this.sum((c) => c.culledTriangles)
+    return this.isMerged ? this.mergedCount.culled : this.sum((c) => c.culledTriangles)
   }
   get collisionTriangles(): number {
     return this.sum((c) => c.collisionTriangles)
@@ -306,10 +326,11 @@ export class StaticChunks {
   }
 
   /**
-   * Let go of all the render geometry; it is built again as it is wanted. For when the GPU has lost it (a
+   * Let go of all the render geometry, merged or not; it is built again as it is wanted. For when the GPU has lost it (a
    * lost WebGL context), since the CPU copies are dropped once uploaded.
    */
   invalidateRender(): void {
+    this.unmerge()
     for (const c of this.cellList) {
       this.disposeLayer(c, 'structure')
       this.disposeLayer(c, 'detail')
@@ -455,9 +476,13 @@ export class StaticChunks {
     return this.mergeAllowed && this.cellList.length > 0 && this.cellList.length <= MERGE_MAX_CELLS ? Infinity : DETAIL_RANGE
   }
 
-  /** The layers the focus wants that a cell lacks, nearest first. */
+  /**
+   * The layers the focus wants that a cell lacks, nearest first. None while the level is not drawn, nor while it is drawn
+   * merged: all of it is in the merged mesh, and a cell's own is only for when it is drawn as itself.
+   */
   private missing(): { cell: Cell; layer: Layer; d: number }[] {
     const out: { cell: Cell; layer: Layer; d: number }[] = []
+    if (!this.isDrawn || this.isMerged) return out
     for (const cell of this.cellList) {
       const d = cell.bounds.distanceToPoint(this.focus)
       if (!cell.structureReady && d < this.drawDistance) out.push({ cell, layer: 'structure', d })
@@ -493,6 +518,15 @@ export class StaticChunks {
         t = performance.now()
       }
     }
+  }
+
+  /**
+   * All that is to be drawn of the level made now, behind a loading screen, not on its first frames: merged where it may be,
+   * else its cells a slice at a time. Nothing while it is not drawn, or is made already.
+   */
+  async ready(yieldFn: () => Promise<void> = yieldToBrowser, sliceMs = 14): Promise<void> {
+    this.mergeNow()
+    await this.primeAsync(undefined, yieldFn, sliceMs)
   }
 
   /**

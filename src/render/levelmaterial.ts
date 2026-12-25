@@ -214,11 +214,30 @@ const LIVE_SHINE_POWER = 30
 
 let hookKey = ''
 let hookPatch: ((shader: unknown) => void) | null = null
+/** The hook puts in a shader of its own, whole, that reads none of the pictures here. */
+let hookWhole = false
 
-export function setLevelMaterialHook(key: string, patch: ((shader: unknown) => void) | null): void {
+/**
+ * Change the level's shader after it is made (under a program key of its own). `whole`: it is swapped for another that has
+ * its own pictures, so these are neither made nor sent: 35 MB of the graphics chip's memory and 27 of the page's that
+ * nothing read.
+ */
+export function setLevelMaterialHook(key: string, patch: ((shader: unknown) => void) | null, whole = false): void {
   hookKey = key
   hookPatch = patch
-  if (material) material.needsUpdate = true
+  hookWhole = whole
+  if (!material) return
+  material.needsUpdate = true
+  // (Made before the hook was set.)
+  if (whole) dropLevelTextures()
+  else if (ownedTextures.length === 0) rebuildLevelTextures()
+}
+
+function dropLevelTextures(): void {
+  for (const t of ownedTextures) t.dispose()
+  ownedTextures = []
+  uniforms.uMapArray.value = null
+  uniforms.uNormalArray.value = null
 }
 
 function patch(shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }): void {
@@ -351,7 +370,7 @@ if ( isLava ) normal = lvBump( - vViewPosition, normalize( vNormal ), lvH, 0.14 
 export function getLevelMaterial(): THREE.MeshPhongMaterial {
   if (material) return material
   fillTables()
-  rebuildLevelTextures()
+  if (!hookWhole) rebuildLevelTextures()
   // Stand-in maps: they switch on the shader's colour and normal-map paths, which the patch then redirects.
   const stand = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
   stand.needsUpdate = true

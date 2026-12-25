@@ -169,6 +169,8 @@ export interface LevelFile {
   fog?: { color: number; near: number; far: number }
   /** A thick mist that is also the sky (render/mist.ts): its colour as shown, and density per metre. The FOB's. */
   mist?: { color: number; density: number }
+  /** How far open the level's camera is: 1 unless it says; under that, the same light is seen darker. */
+  exposure?: number
   background?: number
   entities: EntityDef[]
 }
@@ -236,6 +238,8 @@ export class World {
   levelName = ''
   /** The level's mist (LevelFile.mist), or null: read by the renderer (render/mist.ts). */
   mist: { color: number; density: number } | null = null
+  /** How far open the level's camera is (LevelFile.exposure): for whatever draws the level to read. */
+  exposure = 1
   /** The level's static geometry: baked in cells, each with its own meshes and collision (see chunks.ts). */
   readonly statics = new StaticChunks(this.scene, this.collision)
   /** The pool that lends a few real lights to the nearest placed ones (see lightpool.ts). */
@@ -549,6 +553,7 @@ export class World {
     this.levelName = typeof file?.name === 'string' ? file.name : ''
     const m = file?.mist
     this.mist = m && typeof m.color === 'number' && typeof m.density === 'number' ? { color: m.color, density: m.density } : null
+    this.exposure = typeof file?.exposure === 'number' && file.exposure > 0 ? file.exposure : 1
 
     if (file.background !== undefined) this.scene.background = new THREE.Color(file.background)
     // (None is none: the last level's fog stayed on in one that has none of its own.)
@@ -872,6 +877,7 @@ export class World {
       file.fog = { color: fog.color.getHex(), near: fog.near, far: fog.far }
     }
     if (this.mist) file.mist = { ...this.mist }
+    if (this.exposure !== 1) file.exposure = this.exposure
     // Stable order so two serialises of the same level compare equal.
     const all = [...this.entities.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     for (const e of all) if (!e.transient) file.entities.push(e.serialize())

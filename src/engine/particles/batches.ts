@@ -398,6 +398,7 @@ attribute vec4 iB;   // velocity, life
 attribute vec4 iC;   // gravity, drag, size, row
 attribute vec4 iD;   // -, -, alpha, floor-hit age
 uniform float uTime;
+uniform float uViewH;  // pixel height of what it is drawn into
 varying vec3 vCol;
 varying vec2 vUv;
 varying float vA;
@@ -435,11 +436,14 @@ void main() {
   vec2 d = sp > 1e-4 ? vv.xy / sp : vec2(0.0, 1.0);
   float len = max(width * 1.4, sp * stretch);
   vec2 perp = vec2(-d.y, d.x);
-  vp.xy += perp * position.x * width + d * (position.y - 0.5) * len;
+  // Never thinner than the pixels can show (it would break up into dots): as much dimmer instead.
+  float least = 3.0 * max(-vp.z, 0.05) / (projectionMatrix[1][1] * uViewH);
+  float drawn = max(width, least);
+  vp.xy += perp * position.x * drawn + d * (position.y - 0.5) * len;
   gl_Position = projectionMatrix * vp;
   vCol = look.rgb;
   vUv = uv;
-  vA = look.a * iD.z;
+  vA = look.a * iD.z * sqrt(width / drawn);
 }`
 
 const STREAK_FRAG = /* glsl */ `
@@ -481,6 +485,14 @@ abstract class InstancedBatch extends Batch {
     mesh.frustumCulled = false
     mesh.renderOrder = order
     mesh.visible = false
+    // (A width held to the pixels: those of whatever it is drawn into.)
+    const { uViewH } = material.uniforms
+    if (uViewH) {
+      mesh.onBeforeRender = (renderer) => {
+        const rt = renderer.getRenderTarget()
+        uViewH.value = rt ? rt.height : renderer.getDrawingBufferSize(_buf).y
+      }
+    }
     return mesh
   }
 
@@ -499,7 +511,7 @@ export class StreakBatch extends InstancedBatch {
     return this.instanced(
       new THREE.PlaneGeometry(1, 1),
       new THREE.ShaderMaterial({
-        uniforms: { uTime: this.shared.uTime, uRamp: this.shared.uRamp },
+        uniforms: { uTime: this.shared.uTime, uRamp: this.shared.uRamp, uViewH: { value: 760 } },
         vertexShader: STREAK_VERT,
         fragmentShader: STREAK_FRAG,
         transparent: true,
@@ -701,16 +713,6 @@ export class TracerBatch extends InstancedBatch {
       }),
       4,
     )
-  }
-
-  protected override instanced(base: THREE.BufferGeometry, material: THREE.ShaderMaterial, order: number): THREE.Mesh {
-    const mesh = super.instanced(base, material, order)
-    // The minimum width is in pixels of whatever it is drawn into.
-    mesh.onBeforeRender = (renderer) => {
-      const rt = renderer.getRenderTarget()
-      material.uniforms.uViewH!.value = rt ? rt.height : renderer.getDrawingBufferSize(_buf).y
-    }
-    return mesh
   }
 }
 

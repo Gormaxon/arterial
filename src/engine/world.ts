@@ -241,6 +241,8 @@ export class World {
   detail = 1
 
   levelName = ''
+  /** The level's fog (LevelFile.fog), or null: `scene.fog`, unless what draws the level takes it off there. */
+  fog: THREE.Fog | null = null
   /** The level's mist (LevelFile.mist), or null: read by the renderer (render/mist.ts). */
   mist: { color: number; density: number } | null = null
   /** How far open the level's camera is (LevelFile.exposure): for whatever draws the level to read. */
@@ -529,7 +531,7 @@ export class World {
    * beyond what could be seen.
    */
   get drawDistance(): number {
-    const fog = this.scene.fog as THREE.Fog | null
+    const { fog } = this
     return fog && fog.far > 0 ? Math.max(60, fog.far * 1.1 + 12) : 600
   }
 
@@ -573,7 +575,8 @@ export class World {
 
     if (file.background !== undefined) this.scene.background = new THREE.Color(file.background)
     // (None is none: the last level's fog stayed on in one that has none of its own.)
-    this.scene.fog = file.fog ? new THREE.Fog(file.fog.color, file.fog.near, file.fog.far) : null
+    this.fog = file.fog ? new THREE.Fog(file.fog.color, file.fog.near, file.fog.far) : null
+    this.scene.fog = this.fog
     return Array.isArray(file?.entities) ? file.entities : []
   }
 
@@ -888,10 +891,8 @@ export class World {
     const file: LevelFile = { name: this.levelName, version: 1, entities: [] }
     const bg = this.scene.background
     if (bg instanceof THREE.Color) file.background = bg.getHex()
-    const fog = this.scene.fog
-    if (fog instanceof THREE.Fog) {
-      file.fog = { color: fog.color.getHex(), near: fog.near, far: fog.far }
-    }
+    const { fog } = this
+    if (fog) file.fog = { color: fog.color.getHex(), near: fog.near, far: fog.far }
     if (this.mist) file.mist = { ...this.mist }
     if (this.exposure !== 1) file.exposure = this.exposure
     // Stable order so two serialises of the same level compare equal.

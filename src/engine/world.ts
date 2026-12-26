@@ -176,7 +176,7 @@ export interface LevelFile {
 }
 
 /** Anything in `root` three.js would draw or light with: a mesh, sprite, points, line or light, shown or not. */
-function drawsAnything(root: THREE.Object3D): boolean {
+export function drawsAnything(root: THREE.Object3D): boolean {
   let found = false
   root.traverse((o) => {
     if ((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Light).isLight) found = true
@@ -228,6 +228,11 @@ export class World {
   readonly playerPosition = new THREE.Vector3()
   /** Where the view is drawn from (the camera), as of the last `updateLod`; null until then (headless: the player). */
   viewPosition: THREE.Vector3 | null = null
+  /**
+   * Is what stands at a place drawn at all? Set by whoever draws the level's rooms and knows which of them (render/rt/bake/
+   * tier.ts); null: everything is. Asked where the doors do not say what is in sight (entities/awareness.ts inSight).
+   */
+  drawnAt: ((p: THREE.Vector3) => boolean) | null = null
   /**
    * How much detail the world can afford, 1 (all of it) down to MIN_DETAIL: set by the game from how long a frame's work
    * is taking (main.ts governor). Enemies read it — they animate and think less often at range, and drop to simpler
@@ -284,6 +289,7 @@ export class World {
    */
   freezeStill(): void {
     this.thawStill()
+    this.still = true
     this.scene.matrixAutoUpdate = false
     this.scene.updateMatrix()
     // And the textures' own placing (offset, repeat, turn): three.js works each one's matrix out again every time a
@@ -301,32 +307,41 @@ export class World {
         }
       }
     })
-    for (const e of this.entities.values()) {
-      if (e.needsUpdate) continue
-      e.object.updateMatrixWorld(true)
-      e.object.traverse((o) => {
-        if (!o.matrixAutoUpdate) return
-        o.matrixAutoUpdate = false
-        this.frozen.push(o)
-      })
-      // And left out of drawing's walk altogether: frozen, nothing in it changes, yet the renderer still visited every
-      // one of its nodes every frame (some four hundred in the facility) to find nothing to do.
-      if (e.object.parent === this.scene && e.object.matrixWorldAutoUpdate) {
-        e.object.matrixWorldAutoUpdate = false
-        this.frozenRoots.push(e.object)
-      }
-      // And one with nothing in it to draw at all (a breakable drawn by the batches, a light's marker) out of the scene
-      // altogether, as a baked prop is: drawing still visited it, every frame, to find nothing. Its matrices are worked
-      // out above and stay right; its `visible` (a breakable's "not smashed", which the batches read) is its own.
-      if (e.object.parent === this.scene && !drawsAnything(e.object)) {
-        this.scene.remove(e.object)
-        this.undrawn.push(e.object)
-      }
-      // And inside one that does draw (a suit on its rack), the parts with nothing drawable under them — a skeleton's
-      // bones, a few dozen — hidden: drawing visits every shown node to look for something to draw, and a skin reads its
-      // bones whether they are shown or not.
-      else if (e.object.parent === this.scene) this.hideBare(e.object)
+    for (const e of this.entities.values()) this.freeze(e)
+  }
+  /** What never moves is held still (freezeStill), until build mode thaws it. */
+  private still = false
+
+  /**
+   * One entity that never moves held still, once the level is (freezeStill): asked for again by one that came to have more
+   * in it since. (A prop whose model's file came in after its level was held: a hundred and fifty ceiling lamps stood in
+   * the scene for good, each worked out every frame, with nothing in them to draw.)
+   */
+  freeze(e: Entity): void {
+    if (!this.still || e.needsUpdate) return
+    e.object.updateMatrixWorld(true)
+    e.object.traverse((o) => {
+      if (!o.matrixAutoUpdate) return
+      o.matrixAutoUpdate = false
+      this.frozen.push(o)
+    })
+    // And left out of drawing's walk altogether: frozen, nothing in it changes, yet the renderer still visited every
+    // one of its nodes every frame (some four hundred in the facility) to find nothing to do.
+    if (e.object.parent === this.scene && e.object.matrixWorldAutoUpdate) {
+      e.object.matrixWorldAutoUpdate = false
+      this.frozenRoots.push(e.object)
     }
+    // And one with nothing in it to draw at all (a breakable drawn by the batches, a light's marker) out of the scene
+    // altogether, as a baked prop is: drawing still visited it, every frame, to find nothing. Its matrices are worked
+    // out above and stay right; its `visible` (a breakable's "not smashed", which the batches read) is its own.
+    if (e.object.parent === this.scene && !drawsAnything(e.object)) {
+      this.scene.remove(e.object)
+      this.undrawn.push(e.object)
+    }
+    // And inside one that does draw (a suit on its rack), the parts with nothing drawable under them — a skeleton's
+    // bones, a few dozen — hidden: drawing visits every shown node to look for something to draw, and a skin reads its
+    // bones whether they are shown or not.
+    else if (e.object.parent === this.scene) this.hideBare(e.object)
   }
 
   /** Hide `root`'s descendants with nothing drawable under them (freezeStill); undone by thawStill. */
@@ -347,6 +362,7 @@ export class World {
 
   /** Undo freezeStill: every frozen object's matrices worked out every frame again. */
   thawStill(): void {
+    this.still = false
     for (const t of this.heldTextures) t.matrixAutoUpdate = true
     this.heldTextures.length = 0
     for (const o of this.frozen) o.matrixAutoUpdate = true

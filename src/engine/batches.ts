@@ -46,10 +46,13 @@ export interface BatchCells {
 }
 
 /** One mesh of a material's batch: the props of one part of the level (BatchCells), or of all of it. */
-interface BatchPart {
+export interface BatchPart {
   mesh: THREE.Mesh
   /** The merged index as built: what a collapsed run is put back from. */
   original: Uint16Array | Uint32Array
+  /** The props in it, as they lie in its index, and the box round each in the world: its middle and half its size, six numbers a prop. */
+  slots: readonly BatchSlot[]
+  boxes: Float32Array
 }
 const _box = new THREE.Box3()
 
@@ -103,11 +106,14 @@ export class BatchSlot {
     /** In the level material's batch: the surface's layer of it (render/levelmaterial.ts); -1 otherwise. */
     readonly layer = -1,
     /**
-     * In no room's part (StaticBatches.cells is not asked): what stands between two rooms and is hidden and shown by
-     * its owner — a door's frame and its leaves at rest. Filed under one of its two rooms, a shut door's housing was
-     * not drawn from the other (2026-11-20: the opening's blast door, seen from inside, was a leaf under open sky).
+     * In no room's part (StaticBatches.cells is not asked) but in one of its own, with all else of the same owner given
+     * here: what stands between two rooms — a door, its frame and its leaves at rest. Filed under one of its two rooms, a
+     * shut door's housing was not drawn from the other (2026-11-20: the opening's blast door, seen from inside, was a leaf
+     * under open sky). Every door in one part of none, as it then was, all the level's were drawn from wherever you stood:
+     * 171,000 of Level 5's triangles in one draw, 3.7 ms of its 8.5 on the laptop (2026-12-26). `mesh.userData.between`
+     * says it is one: drawn while a room it reaches into is in sight (render/rt/bake/tier.ts cullProps).
      */
-    readonly between = false,
+    readonly between: object | null = null,
     /** In a shared paint's batch: the paint it was handed in with (render/paint.ts), written to each of its vertices. */
     readonly paint: Float32Array | null = null,
   ) {
@@ -147,7 +153,7 @@ class MaterialBatch {
     }
     this.parts.length = 0
     // Each slot's copy in the world, sorted by the part of the level it is in (one group, with no cells).
-    const groups = new Map<string | null, { geos: THREE.BufferGeometry[]; used: BatchSlot[] }>()
+    const groups = new Map<string | object | null, { geos: THREE.BufferGeometry[]; used: BatchSlot[]; boxes: number[] }>()
     for (const s of this.slots) {
       s.start = -1
       s.part = null
@@ -188,13 +194,15 @@ class MaterialBatch {
         g.setAttribute(rm, new THREE.BufferAttribute(r, 2))
         g.setAttribute(glow, new THREE.BufferAttribute(e, 3))
       }
-      const cell = cells && !s.between ? cells.of(boundBox(g, _box)) : null
+      const { min, max } = boundBox(g, _box)
+      const cell = !cells ? null : s.between ?? cells.of(_box)
       let group = groups.get(cell)
-      if (!group) groups.set(cell, (group = { geos: [], used: [] }))
+      if (!group) groups.set(cell, (group = { geos: [], used: [], boxes: [] }))
       group.geos.push(g)
       group.used.push(s)
+      group.boxes.push((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2, (max.x - min.x) / 2, (max.y - min.y) / 2, (max.z - min.z) / 2)
     }
-    for (const [cell, { geos, used }] of groups) {
+    for (const [cell, { geos, used, boxes }] of groups) {
       const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false)
       if (geos.length > 1) for (const p of geos) p.dispose()
       if (!merged || !merged.index) continue
@@ -223,9 +231,12 @@ class MaterialBatch {
       mesh.matrixAutoUpdate = false
       mesh.name = 'static-batch'
       // The part of the level it is in (null: none, or the whole level's): whoever knows what is in sight hides it.
-      mesh.userData.cell = cell
+      mesh.userData.cell = typeof cell === 'string' ? cell : null
+      mesh.userData.between = cell !== null && typeof cell === 'object'
       this.scene.add(mesh)
-      const part: BatchPart = { mesh, original: (merged.index.array as Uint16Array | Uint32Array).slice() }
+      const part: BatchPart = { mesh, original: (merged.index.array as Uint16Array | Uint32Array).slice(), slots: used, boxes: new Float32Array(boxes) }
+      // For who draws only those of its props that can be seen (render/rt/bake/tier.ts).
+      mesh.userData.part = part
       this.parts.push(part)
       for (const s of used) s.part = part
       for (const s of used) {
@@ -280,9 +291,9 @@ export class StaticBatches {
 
   /**
    * Add a prop's geometry for one material. Returns the slot to collapse its pieces through and to remove it by.
-   * `between`: it belongs to no one room (BatchSlot.between).
+   * `between`: it belongs to no one room, but to this (BatchSlot.between).
    */
-  add(material: THREE.Material, geometry: THREE.BufferGeometry, placer: THREE.Object3D, onRebuilt: () => void, between = false): BatchSlot {
+  add(material: THREE.Material, geometry: THREE.BufferGeometry, placer: THREE.Object3D, onRebuilt: () => void, between: object | null = null): BatchSlot {
     // A level surface's material (render/materials.ts) is drawn in the level's one material instead, every surface in
     // one batch: one draw for the props of the whole level, where it was one a surface (nine in the facility).
     const surface = surfaceOf(material)
@@ -321,6 +332,7 @@ export class StaticBatches {
     // triangles stay in the buffers, drawn as nothing, until the batch is next built (the editor, the level again).
     if (!this.building && b.built && !b.dirty && slot.start >= 0) {
       b.setRange(slot, 0, slot.count, false)
+      slot.shown = false
       return
     }
     b.dirty = true

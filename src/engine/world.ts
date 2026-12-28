@@ -226,6 +226,8 @@ export class World {
 
   /** Where the player is, for triggers and AI. Written by the game each tick. */
   readonly playerPosition = new THREE.Vector3()
+  /** How tall they are, feet to crown (metres): less as they slide or crouch. Written with it. */
+  playerHeight = 1.85
   /** Where the view is drawn from (the camera), as of the last `updateLod`; null until then (headless: the player). */
   viewPosition: THREE.Vector3 | null = null
   /**

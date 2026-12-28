@@ -62,7 +62,8 @@ compiled down) and on the GPU, and that buys it a lot:
   announced and reached/finished progress saved as plain data.
 - What surfaces are made of (stone, steel, grating, lava), for sounds and ricochets.
 
-**physics/** — the collision system: a BVH over the baked level, moving bodies, ray casts, capsule tests.
+**physics/** — the collision system: a BVH over the baked level, moving bodies (boxes, or anything turned about an
+upright axis: a dish, a turntable), ray casts, capsule tests.
 
 **core/** — a fixed-step loop (120 Hz simulation, interpolated rendering), input with pointer lock (and, with `holdKeyboard`, fullscreen with the keyboard locked, for games whose keys are Ctrl shortcuts), persisted
 settings.

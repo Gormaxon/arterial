@@ -51,6 +51,13 @@ const FIELD_REACH = 90
 const UNREACHED = 0xffff
 /** How often a second the field is worked out again (sooner when you move to another cell). */
 const FIELD_HZ = 4
+/** Your feet this far over the floor the way leads to (metres): a storey up, not on a step or a crate. */
+const PERCH_M = 2.2
+/** On something: its box this near your feet (metres; in it, when it is hollow: a dish), and this wide at least: not a man's head. */
+const PERCH_NEAR = 0.3
+const PERCH_WIDE = 2
+/** Off it, in a jump: still on it, no further than this from over it. */
+const PERCH_KEPT = 4
 /** The four ways out of a square, as `link` holds them: +X, -X, +Z, -Z. */
 const PX = 0
 const NX = 1
@@ -60,6 +67,13 @@ const NZ = 3
 const _o = new THREE.Vector3()
 const _d = new THREE.Vector3()
 const _down = new THREE.Vector3(0, -1, 0)
+
+/** Something solid that moves, as the grid sees it: its box, or the boxes of its pieces (physics/collision.ts). */
+export interface NavSolid {
+  solid: boolean
+  aabb: THREE.Box3
+  walkRound?: readonly THREE.Box3[]
+}
 
 export class NavGrid {
   minX = 0
@@ -108,6 +122,12 @@ export class NavGrid {
   private sinceFill = Infinity
   /** A field has been worked out at least once. */
   fieldReady = false
+  /**
+   * What you are up on, its box as it is now (null: nothing): something that moves, hung over the floor the way leads to (a
+   * dish in its shaft, a lift between floors). The way ends under you there, where nobody reaches you nor sees you: who
+   * comes for you waits out from under it (entities/soldier.ts waitOut).
+   */
+  perch: THREE.Box3 | null = null
 
   constructor(private readonly collision: CollisionSystem) {}
 
@@ -119,6 +139,7 @@ export class NavGrid {
    */
   forget(): void {
     this.fieldReady = false
+    this.perch = null
     this.filling = false
     this.target = -1
     this.sinceFill = Infinity
@@ -367,7 +388,7 @@ export class NavGrid {
    * slice of it), for up to `budgetMs` milliseconds. `solids` are the solid things that move, stamped on as they are now
    * each time the field is begun.
    */
-  tick(goal: THREE.Vector3, dt: number, budgetMs: number, solids: Iterable<{ solid: boolean; aabb: THREE.Box3 }>): void {
+  tick(goal: THREE.Vector3, dt: number, budgetMs: number, solids: Iterable<NavSolid>): void {
     const until = performance.now() + budgetMs
     if (!this.current) {
       const sig = this.collision.signature
@@ -385,6 +406,7 @@ export class NavGrid {
     }
     this.sinceFill += dt
     const goalNode = this.goalNode(goal)
+    this.perch = this.perchAt(goal, goalNode, solids)
     if (!this.filling) {
       if (goalNode < 0 || (goalNode === this.target && this.sinceFill < 1 / FIELD_HZ)) return
       this.beginFill(goalNode, solids)
@@ -416,6 +438,18 @@ export class NavGrid {
     return node >= 0 ? node : this.nodeAt(at.x, at.y, at.z, Infinity)
   }
 
+  /** `perch`, you at `at` with the way leading to `node`: kept through a jump, till there is a floor under you again or you are well clear of it. */
+  private perchAt(at: THREE.Vector3, node: number, solids: Iterable<NavSolid>): THREE.Box3 | null {
+    if (node < 0 || at.y - this.floor[node]! <= PERCH_M) return null
+    for (const s of solids) {
+      const { min, max } = s.aabb
+      if (!s.solid || at.x < min.x || at.x > max.x || at.z < min.z || at.z > max.z || at.y < min.y - PERCH_NEAR || at.y > max.y + PERCH_NEAR) continue
+      if (Math.min(max.x - min.x, max.z - min.z) >= PERCH_WIDE) return s.aabb
+    }
+    const was = this.perch
+    return was && at.x > was.min.x - PERCH_KEPT && at.x < was.max.x + PERCH_KEPT && at.z > was.min.z - PERCH_KEPT && at.z < was.max.z + PERCH_KEPT ? was : null
+  }
+
   /** Is `p` on the grid with no way to you at all (you are up where nothing walks to)? */
   cutOff(p: THREE.Vector3): boolean {
     if (!this.fieldReady) return false
@@ -423,28 +457,12 @@ export class NavGrid {
     return a >= 0 && this.dist[a] === UNREACHED
   }
 
-  private beginFill(goal: number, solids: Iterable<{ solid: boolean; aabb: THREE.Box3 }>): void {
+  private beginFill(goal: number, solids: Iterable<NavSolid>): void {
     this.blocked.fill(0)
-    const cells = this.cells
     for (const s of solids) {
       if (!s.solid) continue
-      const a = s.aabb
-      // Only what stands in a man's way: over the floor, under his head.
-      const x0 = Math.max(0, Math.floor((a.min.x - this.minX) / NAV_CELL))
-      const x1 = Math.min(this.nx - 1, Math.floor((a.max.x - this.minX) / NAV_CELL))
-      const z0 = Math.max(0, Math.floor((a.min.z - this.minZ) / NAV_CELL))
-      const z1 = Math.min(this.nz - 1, Math.floor((a.max.z - this.minZ) / NAV_CELL))
-      if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) continue
-      for (let z = z0; z <= z1; z++) {
-        for (let x = x0; x <= x1; x++) {
-          for (let l = 0; l < this.layers; l++) {
-            const i = l * cells + z * this.nx + x
-            const f = this.floor[i]!
-            if (Number.isNaN(f)) break
-            if (a.min.y < f + 1.6 && a.max.y > f + 0.25) this.blocked[i] = 1
-          }
-        }
-      }
+      if (s.walkRound) for (const b of s.walkRound) this.block(b)
+      else this.block(s.aabb)
     }
     this.next.fill(UNREACHED)
     this.fillTarget = goal
@@ -453,6 +471,26 @@ export class NavGrid {
     this.qHead = 0
     this.qTail = 1
     this.filling = true
+  }
+
+  /** What a solid thing's box stands in the way of: only over the floor, under a man's head. */
+  private block(a: THREE.Box3): void {
+    const cells = this.cells
+    const x0 = Math.max(0, Math.floor((a.min.x - this.minX) / NAV_CELL))
+    const x1 = Math.min(this.nx - 1, Math.floor((a.max.x - this.minX) / NAV_CELL))
+    const z0 = Math.max(0, Math.floor((a.min.z - this.minZ) / NAV_CELL))
+    const z1 = Math.min(this.nz - 1, Math.floor((a.max.z - this.minZ) / NAV_CELL))
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) return
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        for (let l = 0; l < this.layers; l++) {
+          const i = l * cells + z * this.nx + x
+          const f = this.floor[i]!
+          if (Number.isNaN(f)) break
+          if (a.min.y < f + 1.6 && a.max.y > f + 0.25) this.blocked[i] = 1
+        }
+      }
+    }
   }
 
   private fill(until: number): void {

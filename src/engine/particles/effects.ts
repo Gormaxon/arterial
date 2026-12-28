@@ -181,7 +181,7 @@ export interface EffectDef {
 export interface CompiledLayer {
   def: LayerDef
   style: ParticleStyle
-  /** First of this layer's ROWS_PER_LAYER rows in the ramp texture. */
+  /** First of this layer's ROWS_PER_LAYER rows in the ramp texture (-1: chunks, which have none). */
   row: number
 }
 
@@ -313,7 +313,9 @@ export class EffectRegistry {
     const old = this.rows.get(name) ?? []
     const rows: number[] = []
     const layers: CompiledLayer[] = def.layers.map((layer, i) => {
-      const row = old[i] ?? this.ramps.allocate()
+      // (Chunks are solid pieces, drawn from no ramp: they take no rows of it.)
+      const had = old[i] ?? -1
+      const row = had >= 0 || layer.style === 'chunk' ? had : this.ramps.allocate()
       rows.push(row)
       if (layer.style !== 'chunk') this.ramps.bake(row, layer, layer.style)
       return { def: layer, style: layer.style, row }

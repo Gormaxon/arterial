@@ -41,6 +41,17 @@ export interface DynamicBody {
    */
   rayHit?(ray: THREE.Ray, far: number): { distance: number; point: THREE.Vector3; normal: THREE.Vector3 } | null
   /**
+   * What of it stands in the way of what walks the level, as boxes in the world, for a body that is no box: they go round
+   * these. Without it, round its aabb.
+   */
+  walkRound?: readonly THREE.Box3[]
+  /**
+   * Its real shape to a capsule, for a body that is no box (a radar dish, a platform of several pieces): push `segment`
+   * out of every piece of it the capsule is in, as resolveCapsuleBox does of a box, and tell `touch` the way of each push.
+   * Asked only when the capsule is within reach of its `aabb`; without it the aabb is the shape.
+   */
+  push?(segment: THREE.Line3, radius: number, maxDepth: number, touch: (normal: THREE.Vector3) => void): void
+  /**
    * Could a ray from `origin` along `dir` (unit) for `far` metres come near the body at all? A cheap test asked before
    * its `aabb` is read, for a body whose box is dear to work out (a posed enemy's, from its bones). Without it, yes.
    */
@@ -546,6 +557,10 @@ export class CollisionSystem {
     near.n++
   }
 
+  /** The body whose pieces are pushing (DynamicBody.push): made once, not per resolve. */
+  private pushing: DynamicBody | null = null
+  private readonly touchPushing = (n: THREE.Vector3): void => this.classify(n, this.pushing, -1)
+
   private classify(n: THREE.Vector3, body: DynamicBody | null, brush: number): void {
     const out = this.curOut
     out.hit = true
@@ -623,6 +638,11 @@ export class CollisionSystem {
       const reach = body.delta.length() + STILL_MARGIN
       // Far from the capsule, cheaply: most bodies in a big level are nowhere near.
       if (!body.aabb.intersectsBox(_near.copy(_capBounds).expandByScalar(reach))) continue
+      if (body.push) {
+        this.pushing = body
+        body.push(segment, radius, reach, this.touchPushing)
+        continue
+      }
       const hit = resolveCapsuleBox(segment, radius, body.aabb, reach)
       if (hit) this.classify(hit.normal, body, -1)
     }

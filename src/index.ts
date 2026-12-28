@@ -35,6 +35,7 @@ export * from './engine/particles'
 // Physics.
 export { CollisionSystem, createContacts, type DynamicBody, type RayHit, type Contacts } from './physics/collision'
 export { resolveCapsuleBox, type BoxHit } from './physics/capsule'
+export { resolveCapsuleLathe, rayLathe, latheMeetsBox, latheReach, type Lathe } from './physics/lathe'
 
 // The loop, input and settings.
 export { Loop, SIM_HZ, SIM_DT, STEPS_A_FRAME, SIM_BUDGET_MS, MAX_BACKLOG, type LoopStats } from './core/loop'

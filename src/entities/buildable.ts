@@ -105,9 +105,19 @@ export abstract class Buildable extends Entity {
   get water(): boolean {
     return false
   }
-  /** Whether the two may be in one place (the editor keeps all others out of each other): water lies under what is not solid. */
+  /**
+   * Whether `other` stands clear of its real shape, where that is less than its box (a dish on the columns it runs down, a
+   * core in its well). Asked only where the two boxes meet.
+   */
+  clearOf(_other: Buildable): boolean {
+    return false
+  }
+  /**
+   * Whether the two may be in one place (the editor keeps all others out of each other): water lies under what is not
+   * solid, and a thing with a shape of its own takes up no more than that.
+   */
   mayShare(other: Buildable): boolean {
-    return this.bodiless || other.bodiless || (this.water && !other.solid) || (other.water && !this.solid)
+    return this.bodiless || other.bodiless || (this.water && !other.solid) || (other.water && !this.solid) || this.clearOf(other) || other.clearOf(this)
   }
 
   /**

@@ -11,7 +11,8 @@
  *
  * Nothing is said that no longer needs saying (`until`: events that make a transmission moot — the lesson's obstacle
  * passed, the room cleared): waiting, it is dropped; on, the line being said is finished and the rest is not; asked for
- * afterwards, it is not played. And what cannot wait its turn but should not lose what it interrupts is `urgent`
+ * afterwards, it is not played (unless it is `repeat`: then it was moot that time, and is said the next it is asked for).
+ * And what cannot wait its turn but should not lose what it interrupts is `urgent`
  * (hostiles in the room, mid-lesson): it goes on as soon as the line being said is over, and the transmission it broke
  * into carries on from its next line after it, if it is still wanted. No one is cut off mid-sentence but by `cut`.
  *
@@ -46,7 +47,7 @@ export interface TransmissionDef {
   cut?: boolean
   /** Seconds after it is asked for before its first line. Default 0. */
   delay?: number
-  /** Events that make it moot: dropped if waiting, its line finished and no more if on, not played if asked for after. */
+  /** Events that make it moot: dropped if waiting, its line finished and no more if on, not played if asked for after (unless `repeat`). */
   until?: string | string[]
   /** Goes on ahead of what waits, after the line being said; what it interrupts carries on from its next line after it. */
   urgent?: boolean
@@ -265,9 +266,10 @@ export class CommsSystem {
     if (ids) for (const id of ids) this.play(id)
   }
 
-  /** A transmission made moot (`until`): out of the queue, the line it is on its last, and not to be played after. */
+  /** A transmission made moot (`until`): out of the queue, the line it is on its last, and not to be played after (a `repeat` one only this time). */
   private drop(id: string): void {
-    this.moot.add(id)
+    if (this.defs.get(id)?.repeat) for (let i = this.heldBack.length - 1; i >= 0; i--) this.heldBack[i] === id && this.heldBack.splice(i, 1)
+    else this.moot.add(id)
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === id) this.queue.splice(i, 1)
     if (this.playing?.def.id === id) this.playing.last = true
   }

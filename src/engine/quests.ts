@@ -20,7 +20,14 @@
  * cleared".
  *
  * REVEALED. A sub can be hidden until something happens (`reveal`: an event): not shown, not counted and not live until
- * then — "eliminate the hostiles" appears when the hostiles do. It is still required: the objective waits for it.
+ * then — "eliminate the hostiles" appears when the hostiles do. It is still required: the objective waits for it (but
+ * for one needed only once it is shown, `onceShown`: a gun to pick up, for someone who has it already).
+ *
+ * NEVER STUCK. A level can be changed under its quest (a fight taken out of it in the editor), and a mission can go on to
+ * its way out with something left undone behind it. So what cannot happen in the level as it is (`possible`) is neither
+ * waited for nor shown nor counted; and an objective can begin on an event of its own (`begins`), whatever is left of the
+ * ones before it. (Level 2, 2026-12-29: one of a room's two fights was gone from the saved level, its mission waited for
+ * it at 8 of 9 for good, and the shaft at the end of the way out did nothing.)
  *
  * The system keeps state and says what it is; it draws nothing. It outlives level loads
  * (it hears events through the bus's tap), so progress is not lost when a level is replaced.
@@ -54,6 +61,10 @@ export interface ObjectiveDef {
    * first of these to happen (a room's fight shown as whichever of its spawners brings the first).
    */
   reveal?: string | readonly string[]
+  /** A hidden sub needed only once it has been revealed: until it is, its objective does not wait for it. */
+  onceShown?: boolean
+  /** The event this objective begins on, whatever is left of the ones before it: they are over, done or not. */
+  begins?: string
 }
 
 export interface QuestDef {
@@ -97,7 +108,7 @@ export interface QuestView {
   objectives: QuestObjectiveView[]
 }
 
-export type QuestSave = Record<string, { state: QuestState; progress: number[]; subs?: number[][]; revealed?: string[] }>
+export type QuestSave = Record<string, { state: QuestState; progress: number[]; subs?: number[][]; revealed?: string[]; absent?: string[]; from?: number }>
 
 export type QuestNotice =
   | { kind: 'started'; quest: string; title: string }
@@ -121,11 +132,40 @@ interface Run {
   subs: number[][]
   /** The `reveal` events heard while it ran. */
   revealed: Set<string>
+  /** The events of its objectives that cannot happen in this level (`possible`, asked as it started): not waited for. */
+  absent: Set<string>
+  /** The objective that has said it begins (`begins`), by its place: those before it are over. */
+  from: number
+  /** Every event that can move it on, and every one that reveals something of it: nothing else heard is looked into. */
+  readonly counts: ReadonlySet<string>
+  readonly reveals: ReadonlySet<string>
 }
 
-/** How many times it must happen to be done (for `all`: how many events). */
-function needed(o: ObjectiveDef): number {
-  return o.all ? o.all.length : Math.max(1, o.count ?? 1)
+/** The events that finish it (made of subs, theirs do). */
+function finishers(o: ObjectiveDef): readonly string[] {
+  return o.subs?.length ? [] : (o.all ?? (o.event ? [o.event] : []))
+}
+/** The events that reveal it. */
+function revealers(o: ObjectiveDef): readonly string[] {
+  return o.reveal === undefined ? [] : typeof o.reveal === 'string' ? [o.reveal] : o.reveal
+}
+/** Its objectives and their subs, all of them. */
+function parts(def: QuestDef): ObjectiveDef[] {
+  return def.objectives.flatMap((o) => [o, ...(o.subs ?? [])])
+}
+/** Nothing in this level can finish it: it is no part of the quest here. */
+function gone(o: ObjectiveDef, absent: ReadonlySet<string>): boolean {
+  if (absent.size === 0) return false
+  const by = finishers(o)
+  return by.length > 0 && by.every((e) => absent.has(e))
+}
+
+/** How many times it must happen to be done (for `all`: how many events, of those that can happen here). */
+function needed(o: ObjectiveDef, absent: ReadonlySet<string>): number {
+  if (!o.all) return Math.max(1, o.count ?? 1)
+  let n = 0
+  for (const e of o.all) if (!absent.has(e)) n++
+  return n
 }
 /** How far along a count (or an `all` bit set) is. */
 function counted(o: ObjectiveDef, raw: number): number {
@@ -134,20 +174,22 @@ function counted(o: ObjectiveDef, raw: number): number {
   for (let b = raw; b; b &= b - 1) n++
   return n
 }
-const fresh = (def: QuestDef): { progress: number[]; subs: number[][]; revealed: Set<string> } => ({
+const fresh = (def: QuestDef): Pick<Run, 'progress' | 'subs' | 'revealed' | 'absent' | 'from'> => ({
   progress: def.objectives.map(() => 0),
   subs: def.objectives.map((o) => (o.subs ?? []).map(() => 0)),
   revealed: new Set<string>(),
+  absent: new Set<string>(),
+  from: 0,
 })
 
-/** Is it done, at `raw` (its count, or its `all` bits)? */
-function done(o: ObjectiveDef, raw: number): boolean {
-  return counted(o, raw) >= needed(o)
+/** Is it done, at `raw` (its count, or its `all` bits)? (One there is nothing of here is not waited for: done.) */
+function done(o: ObjectiveDef, raw: number, absent: ReadonlySet<string>): boolean {
+  return gone(o, absent) || counted(o, raw) >= needed(o, absent)
 }
 
 /** Its count (or `all` bits) after the event `name` with `payload` is heard (the same if it does not count). */
-function advance(o: ObjectiveDef, raw: number, name: string, payload: unknown): number {
-  if (done(o, raw)) return raw
+function advance(o: ObjectiveDef, raw: number, name: string, payload: unknown, absent: ReadonlySet<string>): number {
+  if (absent.has(name) || done(o, raw, absent)) return raw
   if (o.all) {
     const k = o.all.indexOf(name)
     return k < 0 || !matches(o.match, payload) ? raw : raw | (1 << k)
@@ -155,29 +197,28 @@ function advance(o: ObjectiveDef, raw: number, name: string, payload: unknown): 
   return o.event === name && matches(o.match, payload) ? raw + 1 : raw
 }
 
+/** Has `o` been revealed (or was it never hidden)? With nothing in this level that could reveal it, it is not hidden. */
+function isRevealed(o: ObjectiveDef, run: Run): boolean {
+  const by = revealers(o)
+  return by.length === 0 || by.some((e) => run.revealed.has(e)) || by.every((e) => run.absent.has(e))
+}
+/** Does its objective wait for this sub? */
+function awaited(o: ObjectiveDef, run: Run): boolean {
+  return !o.optional && !gone(o, run.absent) && (!o.onceShown || isRevealed(o, run))
+}
+
 /**
  * Which of `list` can be worked on: every one not done (not `ordered`), or the next required one not done (`ordered`)
  * — and the optional ones not done, always. Done is told by each one's count in `raw`, or given (`finished`).
  */
-/** Has `o` been revealed (or was it never hidden)? */
-function isRevealed(o: ObjectiveDef, revealed?: Set<string>): boolean {
-  if (!o.reveal) return true
-  if (typeof o.reveal === 'string') return revealed?.has(o.reveal) === true
-  return o.reveal.some((e) => revealed?.has(e) === true)
-}
-/** Does `name` reveal `o`? */
-function revealsOn(o: ObjectiveDef, name: string): boolean {
-  return typeof o.reveal === 'string' ? o.reveal === name : o.reveal?.includes(name) === true
-}
-
-function liveIn(list: ObjectiveDef[], raw: number[], ordered: boolean, finished?: boolean[], revealed?: Set<string>): Set<number> {
+function liveIn(list: ObjectiveDef[], raw: number[], ordered: boolean, run: Run, finished?: boolean[]): Set<number> {
   const live = new Set<number>()
   let nextRequired = true
   list.forEach((o, i) => {
-    if (finished ? finished[i] : done(o, raw[i]!)) return
+    if (finished ? finished[i] : done(o, raw[i]!, run.absent)) return
     // Hidden until its event: not live, and (ordered) nothing after it is either.
-    if (!isRevealed(o, revealed)) {
-      if (!o.optional) nextRequired = false
+    if (!isRevealed(o, run)) {
+      if (awaited(o, run)) nextRequired = false
       return
     }
     if (o.optional) live.add(i)
@@ -203,6 +244,11 @@ export class QuestSystem {
   version = 0
   /** Kept, unannounced: what changes while this is set is not told to the screens (a checkpoint jumped to for testing). */
   hushed = false
+  /**
+   * Asked as a quest starts, by the game: for the level as it is, whether an event can happen in it at all (World.
+   * canHappen). What cannot is not waited for. Anything can, for a game that does not say.
+   */
+  possible: () => (event: string) => boolean = () => () => true
 
   constructor(private readonly events: EventBus) {
     events.tap((name, payload) => this.hear(name, payload))
@@ -214,7 +260,9 @@ export class QuestSystem {
   }
 
   register(def: QuestDef): void {
-    this.runs.set(def.id, { def, state: 'inactive', ...fresh(def) })
+    const all = parts(def)
+    const counts = new Set([...all.flatMap(finishers), ...all.flatMap((o) => o.begins ?? [])])
+    this.runs.set(def.id, { def, state: 'inactive', ...fresh(def), counts, reveals: new Set(all.flatMap(revealers)) })
     this.version++
   }
 
@@ -232,6 +280,8 @@ export class QuestSystem {
     const run = this.runs.get(id)
     if (!run || run.state !== 'inactive') return false
     run.state = 'active'
+    const can = this.possible()
+    run.absent = new Set(parts(run.def).flatMap((o) => [...finishers(o), ...revealers(o)]).filter((e) => !can(e)))
     this.version++
     this.notify({ kind: 'started', quest: id, title: run.def.title })
     this.events.emit('quest:started', { quest: id })
@@ -274,6 +324,8 @@ export class QuestSystem {
       out[id] = { state: r.state, progress: [...r.progress] }
       if (r.subs.some((x) => x.length)) out[id]!.subs = r.subs.map((x) => [...x])
       if (r.revealed.size) out[id]!.revealed = [...r.revealed]
+      if (r.absent.size) out[id]!.absent = [...r.absent]
+      if (r.from) out[id]!.from = r.from
     }
     return out
   }
@@ -300,6 +352,8 @@ export class QuestSystem {
       run.progress = run.def.objectives.map((_, i) => s.progress[i] ?? 0)
       run.subs = run.def.objectives.map((o, i) => (o.subs ?? []).map((_, j) => s.subs?.[i]?.[j] ?? 0))
       run.revealed = new Set(s.revealed ?? [])
+      run.absent = new Set(s.absent ?? [])
+      run.from = s.from ?? 0
     }
     this.version++
   }
@@ -313,20 +367,20 @@ export class QuestSystem {
       objectives: run.def.objectives.map((o, i) => {
         const subs = o.subs ?? []
         const raw = run.subs[i]!
-        const subLive = live.has(i) || (subs.length > 0 && this.objectiveDone(run, i)) ? liveIn(subs, raw, o.subsOrdered === true, undefined, run.revealed) : new Set<number>()
-        const shown = (x: ObjectiveDef): boolean => isRevealed(x, run.revealed)
+        const subLive = live.has(i) || (subs.length > 0 && this.objectiveDone(run, i)) ? liveIn(subs, raw, o.subsOrdered === true, run) : new Set<number>()
+        const shown = (x: ObjectiveDef): boolean => !gone(x, run.absent) && isRevealed(x, run)
         return {
           id: o.id,
           text: o.text,
           // Made of subs: its progress is how many of its required ones are done.
-          progress: subs.length ? subs.filter((x, j) => !x.optional && done(x, raw[j]!)).length : counted(o, run.progress[i]!),
-          count: subs.length ? subs.filter((x) => !x.optional).length : needed(o),
+          progress: subs.length ? subs.filter((x, j) => awaited(x, run) && done(x, raw[j]!, run.absent)).length : counted(o, run.progress[i]!),
+          count: subs.length ? subs.filter((x) => awaited(x, run)).length : needed(o, run.absent),
           done: this.objectiveDone(run, i),
           optional: o.optional === true,
           current: live.has(i),
           subs: subs.flatMap((x, j) =>
             shown(x)
-              ? [{ id: x.id, text: x.text, progress: counted(x, raw[j]!), count: needed(x), done: done(x, raw[j]!), optional: x.optional === true, current: subLive.has(j), subs: [] }]
+              ? [{ id: x.id, text: x.text, progress: counted(x, raw[j]!), count: needed(x, run.absent), done: done(x, raw[j]!, run.absent), optional: x.optional === true, current: subLive.has(j), subs: [] }]
               : [],
           ),
         }
@@ -334,17 +388,18 @@ export class QuestSystem {
     }
   }
 
-  /** Is objective `i` done: its count reached, or (made of subs) every required sub done. */
+  /** Is objective `i` done: its count reached, or (made of subs) every one it waits for done — or a later one begun. */
   private objectiveDone(run: Run, i: number): boolean {
+    if (i < run.from) return true
     const o = run.def.objectives[i]!
-    if (o.subs?.length) return o.subs.every((x, j) => x.optional || done(x, run.subs[i]![j]!))
-    return done(o, run.progress[i]!)
+    if (o.subs?.length) return o.subs.every((x, j) => !awaited(x, run) || done(x, run.subs[i]![j]!, run.absent))
+    return done(o, run.progress[i]!, run.absent)
   }
 
   /** Which objectives the player can be working on: the next required one (or all of them), plus optionals. */
   private liveObjectives(run: Run): Set<number> {
     const finished = run.def.objectives.map((_, i) => this.objectiveDone(run, i))
-    return liveIn(run.def.objectives, [], run.def.ordered !== false, finished)
+    return liveIn(run.def.objectives, [], run.def.ordered !== false, run, finished)
   }
 
   private hear(name: string, payload: unknown): void {
@@ -354,24 +409,19 @@ export class QuestSystem {
       if (run.state === 'active' && run.def.failOn === name) this.fail(run.def.id)
     }
     for (const run of this.runs.values()) {
-      if (run.state !== 'active') continue
-      // A hidden sub this event reveals: shown from now on, and announced.
-      run.def.objectives.forEach((o) => {
-        for (const x of o.subs ?? []) {
-          if (!revealsOn(x, name) || run.revealed.has(name)) continue
-          const before = isRevealed(x, run.revealed)
-          run.revealed.add(name)
-          // Shown already (another of its events came first): nothing new to say.
-          if (before) continue
-          this.version++
-          this.notify({ kind: 'revealed', quest: run.def.id, objective: o.id, sub: x.id, text: x.text })
-        }
-      })
+      if (run.state !== 'active' || !run.reveals.has(name) || run.revealed.has(name)) continue
+      // The hidden subs this event reveals: shown from now on, and announced. (Not one shown already, another of its
+      // events having come first: nothing new to say.)
+      const shown = run.def.objectives.flatMap((o) => (o.subs ?? []).filter((x) => revealers(x).includes(name) && !isRevealed(x, run) && !gone(x, run.absent)).map((x) => [o, x] as const))
+      run.revealed.add(name)
+      if (shown.length) this.version++
+      for (const [o, x] of shown) this.notify({ kind: 'revealed', quest: run.def.id, objective: o.id, sub: x.id, text: x.text })
     }
     for (const run of this.runs.values()) {
-      if (run.state !== 'active') continue
+      if (run.state !== 'active' || !run.counts.has(name)) continue
       const live = this.liveObjectives(run)
-      const doneNow: number[] = []
+      const wasDone = run.def.objectives.map((_, i) => this.objectiveDone(run, i))
+      let changed = false
       // What it says on the bus, sent once all of this event is counted. Sent as it happened, the bus handed it straight
       // back here (its tap): the sub that finished the quest finished it in the middle of the count, and the objective
       // it finished was announced after the mission was.
@@ -380,41 +430,42 @@ export class QuestSystem {
         if (o.subs?.length) {
           // Its subs count instead; it is done when they are. Live while it is — and once it is done, those of them left
           // (the optional ones) still count while the quest runs: "clear security", off the way, can be done after.
-          const wasDone = this.objectiveDone(run, i)
-          if (!live.has(i) && !wasDone) return
+          if (!live.has(i) && !wasDone[i]) return
           const raw = run.subs[i]!
-          const subLive = liveIn(o.subs, raw, o.subsOrdered === true, undefined, run.revealed)
-          let changed = false
+          const subLive = liveIn(o.subs, raw, o.subsOrdered === true, run)
           o.subs.forEach((x, j) => {
             if (!subLive.has(j)) return
-            const next = advance(x, raw[j]!, name, payload)
+            const next = advance(x, raw[j]!, name, payload, run.absent)
             if (next === raw[j]) return
             raw[j] = next
             changed = true
-            if (done(x, next)) {
+            if (done(x, next, run.absent)) {
               this.notify({ kind: 'sub', quest: run.def.id, objective: o.id, sub: x.id, text: x.text })
               said.push(['quest:subobjective', { quest: run.def.id, objective: o.id, sub: x.id }], [`quest:subobjective:${run.def.id}:${x.id}`, null])
             }
           })
-          if (changed) {
-            this.version++
-            // Done by this event (not again by an optional sub of one done already).
-            if (!wasDone && this.objectiveDone(run, i)) doneNow.push(i)
-          }
           return
         }
         if (!live.has(i)) return
-        const next = advance(o, run.progress[i]!, name, payload)
+        const next = advance(o, run.progress[i]!, name, payload, run.absent)
         if (next === run.progress[i]) return
         run.progress[i] = next
-        this.version++
-        if (done(o, next)) doneNow.push(i)
+        changed = true
       })
-      for (const i of doneNow) {
-        const o = run.def.objectives[i]!
+      // One that begins on this event: those before it are over, whatever is left of them.
+      run.def.objectives.forEach((o, i) => {
+        if (o.begins !== name || i <= run.from) return
+        run.from = i
+        changed = true
+      })
+      if (!changed) continue
+      this.version++
+      // Done by this event (not again, by an optional sub of one done already).
+      run.def.objectives.forEach((o, i) => {
+        if (wasDone[i] || !this.objectiveDone(run, i)) return
         this.notify({ kind: 'objective', quest: run.def.id, objective: o.id, text: o.text })
         said.push(['quest:objective', { quest: run.def.id, objective: o.id }], [`quest:objective:${run.def.id}:${o.id}`, null])
-      }
+      })
       // Finished when every required objective is.
       const finished = run.def.objectives.every((o, i) => o.optional || this.objectiveDone(run, i))
       if (finished && run.state === 'active') {

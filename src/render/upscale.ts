@@ -75,6 +75,8 @@ uniform vec3 uTapeTex;
 #ifdef GLASS_GLITCH
 // The suit's camera disrupted (Upscaler.glitch): x a burst's strength, y its seed, z the rows it tears the picture into.
 uniform vec4 uGlitch;
+// A parry (Upscaler.parry): x, y where on the screen, z how white the view is, w how far through it is (0: none).
+uniform vec4 uParry;
 #endif
 varying vec2 vUv;
 
@@ -110,6 +112,17 @@ void main() {
     vec2 cells = vec2(uGlitch.z * uAspect, uGlitch.z) * 0.6;
     vec2 cell = floor(vUv * cells);
     if (hash(vec2(floor(cell.x * 0.25), cell.y) + uGlitch.y * 3.1) > 1.0 - 0.14 * uGlitch.x) uv.y = (cell.y + 0.5) / cells.y;
+  }
+  // --- a parry (see Upscaler.parry) ------------------------------------------------------------
+  // A ring thrown out from where the fist met it, quick at first: the picture bent over its front. (In the glitch's
+  // variant, drawn on a parry's frames as on a burst's: the glass's own is drawn whenever you move fast.)
+  vec2 pf = (vUv - uParry.xy) * vec2(uAspect, 1.0);
+  float pr = length(pf);
+  float pring = 0.0;
+  if (uParry.w > 0.0) {
+    float pleft = 1.0 - uParry.w;
+    pring = pr - 1.35 * (1.0 - pleft * pleft * pleft);
+    uv -= pf / (pr + 1e-4) / vec2(uAspect, 1.0) * exp(-pring * pring * 110.0) * pleft * 0.05;
   }
 #endif
   if (uConcuss > 0.0) {
@@ -314,6 +327,22 @@ void main() {
   }
 #endif
 
+#ifdef GLASS_GLITCH
+  if (uParry.w > 0.0) {
+    // A parry: the view burnt white, whole where the fist met it; and there, for as long as the world is held, a star as
+    // a lens makes one of a light too bright for it — its heart, a long thin streak across, a shorter one up, two small
+    // ones between — and the light along the ring's front.
+    outc = mix(outc, vec3(1.0, 0.99, 0.965), clamp(uParry.z * (0.6 + 0.6 * exp(-pr * pr * 3.0)), 0.0, 1.0));
+    float pk = 1.0 - smoothstep(0.42, 1.0, uParry.w);
+    vec2 pa = abs(pf);
+    vec2 pd = abs(vec2(pf.x + pf.y, pf.x - pf.y)) * 0.70710678;
+    float fine = 260.0 + 320.0 * uParry.w;
+    float star = exp(-pa.y * fine - pa.x * 2.6) + 0.85 * exp(-pa.x * fine - pa.y * 5.5)
+      + 0.5 * (exp(-pd.y * fine * 1.3 - pd.x * 13.0) + exp(-pd.x * fine * 1.3 - pd.y * 13.0)) + 1.1 * exp(-pr * 24.0);
+    outc += vec3(1.0, 0.93, 0.8) * (star * pk + 0.75 * exp(-pring * pring * 4200.0) * (1.0 - uParry.w) * (1.0 - uParry.w));
+  }
+#endif
+
   // --- the visor's glass (while the visor is up): curved, so a little darker toward its rim, where it is seen through
   // at a slant; and a faint broad sheen of reflected light arcing across its top. A few operations a pixel, no reads.
   if (uVisorA > 0.0) {
@@ -478,8 +507,8 @@ export class Upscaler {
   private glassFrom = ''
   private glassWarm = false
   /**
-   * The same pass with the glitch compiled in as well (GLASS_GLITCH, and SLAM_GLASS with it), every uniform shared: drawn
-   * instead only on the frames a burst of it shows (`glitch`). Built from the pass as it stands, as the glass is (see
+   * The same pass with the glitch and a parry compiled in as well (GLASS_GLITCH, and SLAM_GLASS with it), every uniform
+   * shared: drawn instead only on the frames a burst of the one or the other shows (`glitch`, `parry`). Built from the pass as it stands, as the glass is (see
    * glassMaterial), so the look's patches are in it, and drawn once whenever it is built, so its first real draw is never
    * in play.
    */
@@ -550,6 +579,8 @@ export class Upscaler {
         uTape: { value: new THREE.Vector4() },
         uTapeTex: { value: new THREE.Vector3(1, 1, 0) },
         uGlitch: { value: new THREE.Vector4() },
+        // (Its w too 0: none.)
+        uParry: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
       depthTest: false,
       depthWrite: false,
@@ -735,6 +766,15 @@ export class Upscaler {
     ;(u.uMoveB!.value as THREE.Vector4).copy(b)
   }
 
+  /**
+   * A parry on the glass this frame (see the shader's; ui/parryfx.ts): `x`, `y` where on the screen the fist met it (0..1,
+   * from the bottom left), `z` how white the view is, `w` how far through it is (0..1; 0: none). Drawn in the glitch's
+   * variant. Set by whoever owns it, every frame it changes.
+   */
+  parry(v: THREE.Vector4Like): void {
+    ;(this.material.uniforms.uParry!.value as THREE.Vector4).copy(v)
+  }
+
   /** A kill's flush of red at the edges, 0..1: the strongest wins, gone in about a third of a second. */
   gore(amount: number): void {
     this.goreAmount = Math.min(1, Math.max(this.goreAmount, amount))
@@ -917,7 +957,8 @@ export class Upscaler {
     const moving = ma.x > 0 || ma.y !== 0 || ma.z !== 0 || mb.x > 0 || mb.y !== 0 || mb.z > 0
     const die = u.uDie!.value as THREE.Vector4
     const dying = die.x + die.w > 0
-    this.presentQuad.material = g.x > 0 ? glitchy : a.x + a.y + b.y + b.z > 0 || moving || dying ? glass : this.material
+    const parry = (u.uParry!.value as THREE.Vector4).w > 0
+    this.presentQuad.material = g.x > 0 || parry ? glitchy : a.x + a.y + b.y + b.z > 0 || moving || dying ? glass : this.material
     this.renderer.render(this.scene, this.camera)
   }
 

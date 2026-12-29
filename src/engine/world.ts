@@ -46,6 +46,8 @@ const TEXTURE_SLOTS = ['map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap',
 
 /** The view of a type or tag no entity has (World.typeView). */
 const NONE: ReadonlySet<Entity> = new Set()
+/** The events only a piece of the level says, by its own name (World.canHappen). */
+const SAID_BY_NAME = /^(?:cleared:|spawner:(?:spawn|cleared):|breakable:destroyed:|door:(?:opened|opening|closing|closed|through):|boss:defeated:)/
 
 export type EntityFactory = (def: EntityDef) => Entity
 
@@ -466,6 +468,17 @@ export class World {
   byName(name: string): Entity | undefined {
     for (const e of this.entities.values()) if (e.name === name) return e
     return undefined
+  }
+
+  /**
+   * Whether an event can happen in the level as it is: what a piece of it says by its own name (a fight won, a wall
+   * broken, a door opening, a boss beaten: Entity.eventsFired) only with that piece in it; anything else, always. The
+   * level is gone through once, for as many as are then asked about (a quest starting: engine/quests.ts `possible`).
+   */
+  canHappen(): (event: string) => boolean {
+    const said = new Set<string>()
+    for (const e of this.entities.values()) if (!e.transient) for (const n of e.eventsFired()) said.add(n)
+    return (event) => said.has(event) || !SAID_BY_NAME.test(event)
   }
 
   ofType<T extends Entity>(type: string): T[] {

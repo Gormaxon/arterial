@@ -22,6 +22,7 @@
  */
 
 import * as THREE from 'three'
+import { SPRITES } from './batches'
 import { MODELS, RAMP_W, ROWS_PER_LAYER, sampleColorCurve, sampleCurve, type ColorCurve, type Curve, type ModelInput, type Sample } from './curves'
 
 export type ParticleStyle = 'soft' | 'smoke' | 'glow' | 'streak' | 'tracer' | 'fireball' | 'chunk'
@@ -98,8 +99,11 @@ export interface LayerDef {
    * (soft, smoke, glow): a flame column or a plume that widens as it rises.
    */
   billow?: number
-  /** Sprite shape for soft, smoke and glow: `puff` (default, a soft cloud) or `lick` (a flame lick, an ember). */
-  sprite?: 'puff' | 'lick'
+  /** Sprite shape for soft, smoke and glow: `puff` (default, a soft cloud), `lick` (a flame lick, an ember) or `fire` (a torn
+   *  piece of flame, for fire seen from close by). */
+  sprite?: 'puff' | 'lick' | 'fire'
+  /** Soft, smoke, glow: how much of the sprite's shape is eaten away by the end of its life, its thinnest first (0..1). */
+  erode?: number
 
   // --- how long --------------------------------------------------------------
   life?: Range
@@ -276,16 +280,16 @@ export class RampTable {
       d[z + 2] = 0
       d[z + 3] = 0
     }
-    // Constants: [turbulence, turbulence frequency, streak stretch, bounce], [tracer length, quadratic drag, lick
-    // sprite, billow], [tracer tumble, tracer length in seconds, additive sprite, shaded sprite].
+    // Constants: [turbulence, turbulence frequency, streak stretch, bounce], [tracer length, quadratic drag (a sprite: how
+    // much of it is eaten away), sprite, billow], [tracer tumble, tracer length in seconds, additive sprite, shaded sprite].
     const k = (row + 2) * RAMP_W * 4
     d[k] = layer.turbulence ?? 0
     d[k + 1] = layer.turbulenceFreq ?? 1.4
     d[k + 2] = layer.stretch ?? 0.045
     d[k + 3] = layer.bounce ?? 0
     d[k + 4] = layer.length ?? 4.2
-    d[k + 5] = layer.quadraticDrag ? 1 : 0
-    d[k + 6] = layer.sprite === 'lick' ? 1 : 0
+    d[k + 5] = layer.quadraticDrag ? 1 : (layer.erode ?? 0)
+    d[k + 6] = SPRITES[layer.sprite ?? 'puff']
     d[k + 7] = layer.billow ?? 0
     d[k + 8] = layer.tumble ?? 0
     d[k + 9] = layer.lengthTime ?? 0

@@ -165,14 +165,36 @@ function vnoise(x: number, y: number): number {
 }
 
 /** Sprite shapes in the atlas, by the index a layer's `sprite` picks. */
-export const SPRITES = { puff: 0, lick: 1 } as const
+export const SPRITES = { puff: 0, lick: 1, fire: 2 } as const
+/** Cells in the atlas, side by side (the fire has two: each particle takes one or the other). */
+const CELLS = 4
+
+/** Four octaves of it. */
+function fbm(x: number, y: number): number {
+  return vnoise(x, y) * 0.5 + vnoise(x * 2.03 + 5, y * 2.03 + 1) * 0.27 + vnoise(x * 4.1 + 2, y * 4.1 + 8) * 0.15 + vnoise(x * 8.3 + 3, y * 8.3 + 4) * 0.08
+}
+
+/** A torn piece of flame at (x, y), -1..1 (`which`: another piece): bright ridges on a plane bent by noise, holes between them, a ragged edge. */
+function fireAt(x: number, y: number, which: number): number {
+  const ox = which * 3.7
+  const oy = which * 5.1
+  const px = x + (fbm(x * 1.6 + 11 + ox, y * 1.6 + 3 + oy) - 0.5) * 1.5
+  const py = y + (fbm(x * 1.6 + 2 + ox, y * 1.6 + 17 + oy) - 0.5) * 1.5
+  const ridge = Math.max(0, 1 - Math.abs(2 * fbm(px * 2.1 + 4 + ox, py * 2.1 + 9 + oy) - 1) * 1.9)
+  const far = Math.hypot(x, y)
+  const k = Math.min(1, Math.max(0, (0.92 - far - (fbm(x * 1.9 + 21 + ox, y * 1.9 + 6 + oy) - 0.5) * 0.75) / 0.62))
+  const edge = Math.min(1, Math.max(0, (1 - far) / 0.12))
+  return k * k * (3 - 2 * k) * (0.3 + 0.76 * Math.pow(ridge, 1.4)) * edge
+}
 
 let atlas: THREE.Texture | null | undefined
 /**
- * The sprite atlas: two 128 px cells side by side.
+ * The sprite atlas: four 128 px cells side by side.
  *   puff  a soft, lumpy cloud — dense in the middle, a feathered irregular edge (dust, smoke, steam)
  *   lick  a firmer round blob with a wavering edge — a flame lick or an ember, so a crowd of them reads as
  *         flame rather than as one soft glow (the old exhaust vent's own sprite)
+ *   fire  a torn piece of flame, ridges and holes (two of them): for fire seen from close by, where a crowd of round
+ *         ones reads as beads; eaten away from its edges and holes as it burns out (a layer's `erode`)
  * Each sprite spins at its own rate, so the one fixed shape still never repeats on screen.
  */
 export function spriteAtlas(): THREE.Texture | null {
@@ -181,11 +203,11 @@ export function spriteAtlas(): THREE.Texture | null {
   if (typeof document === 'undefined') return null
   const S = 128
   const c = document.createElement('canvas')
-  c.width = S * 2
+  c.width = S * CELLS
   c.height = S
   const ctx = c.getContext('2d')
   if (!ctx) return null
-  const img = ctx.createImageData(S * 2, S)
+  const img = ctx.createImageData(S * CELLS, S)
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       const dx = (x + 0.5) / S - 0.5
@@ -199,12 +221,11 @@ export function spriteAtlas(): THREE.Texture | null {
       const wob = 0.12 * Math.sin(Math.atan2(dy, dx) * 5 + 1.3)
       const t = Math.min(1, Math.max(0, (r - (0.35 + wob)) / (1 - (0.35 + wob))))
       const lickA = r >= 1 ? 0 : 1 - t * t * (3 - 2 * t)
-      const i = (y * S * 2 + x) * 4
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255
-      img.data[i + 3] = Math.round(255 * Math.min(1, puffA))
-      const j = (y * S * 2 + x + S) * 4
-      img.data[j] = img.data[j + 1] = img.data[j + 2] = 255
-      img.data[j + 3] = Math.round(255 * Math.min(1, lickA))
+      for (const [cell, a] of [puffA, lickA, fireAt(dx * 2, dy * 2, 3), fireAt(dx * 2, dy * 2, 4)].entries()) {
+        const i = (y * S * CELLS + x + S * cell) * 4
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = 255
+        img.data[i + 3] = Math.round(255 * Math.min(1, a))
+      }
     }
   }
   ctx.putImageData(img, 0, 0)
@@ -225,6 +246,7 @@ varying vec3 vColor;
 varying float vAlpha;
 varying vec2 vRot;
 varying float vCell;
+varying float vErode;
 varying vec2 vMode;
 ${RAMP_GLSL}
 ${MOTION_GLSL}
@@ -256,7 +278,8 @@ void main() {
   }
   vec4 look = ptRamp(row, a);
   vec4 sz = ptRamp(row + 1.0, a);
-  vCell = k1.z * 0.5;
+  vCell = (k1.z + (k1.z > 1.5 && ptSeed(float(gl_VertexID) + 0.5) > 0.5 ? 1.0 : 0.0)) * ${(1 / CELLS).toFixed(4)};
+  vErode = k1.y * a;
   // (Mixed batch) added on, and lit from above: the layer's own (effects.ts RampTable.bake).
   vMode = ptConst(row, 2).zw;
   // Everything that is the same over a whole sprite is done here, once, not per pixel.
@@ -279,13 +302,16 @@ varying vec3 vColor;
 varying float vAlpha;
 varying vec2 vRot;
 varying float vCell;
+varying float vErode;
 varying vec2 vMode;
 void main() {
   vec2 q = gl_PointCoord - 0.5;
   vec2 p = vec2(vRot.x * q.x - vRot.y * q.y, vRot.y * q.x + vRot.x * q.y) + 0.5;
   // Rotation can carry a corner outside the cell; clamp so it never reads the neighbouring sprite.
   p = clamp(p, 0.004, 0.996);
-  float a = texture2D(uMap, vec2(vCell + p.x * 0.5, p.y)).a * vAlpha;
+  float a = texture2D(uMap, vec2(vCell + p.x * ${(1 / CELLS).toFixed(4)}, p.y)).a;
+  // Eaten away where it is thinnest first (a layer's 'erode'; 0: as it is).
+  a = clamp((a - vErode) * (1.0 + 2.0 * vErode), 0.0, 1.0) * vAlpha;
 #ifdef MIXED
   // Every sprite style in one draw: colour premultiplied by its alpha, blended ONE / ONE_MINUS_SRC_ALPHA — which is the
   // ordinary blend for dust and smoke, and an added glow when the alpha written is 0.

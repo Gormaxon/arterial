@@ -238,6 +238,20 @@ export class CommsSystem {
     this.announce()
   }
 
+  /**
+   * What is on gives way to something that is not the radio (a film over the game, its own voice in it): off now,
+   * mid-sentence, and once time goes on again that line said from its start and the rest after it — unless it was made moot
+   * (`until`), which ends it here.
+   */
+  giveWay(): void {
+    const p = this.playing
+    if (!p) return
+    if (p.last) return this.finish()
+    this.playing = null
+    this.queue.unshift({ id: p.def.id, wait: GAP, from: p.index })
+    for (const fn of this.lineListeners) fn(null)
+  }
+
   /** What is on and what waits for its turn: over, and the rest unheard (a checkpoint jumped to for testing). */
   silence(): void {
     const waiting = this.queue.splice(0)

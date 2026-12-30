@@ -43,6 +43,8 @@ export interface TransmissionDef {
   lines: TransmissionLine[]
   /** Plays every time it is asked for, not only the first. */
   repeat?: boolean
+  /** Its lines are ways to say the one thing: each time it plays, one of them, the next in turn (kept through a reset). */
+  turn?: boolean
   /** Stops whatever is on (and empties the queue) and plays now. */
   cut?: boolean
   /** Seconds after it is asked for before its first line. Default 0. */
@@ -93,6 +95,8 @@ export class CommsSystem {
   /** The one on. `last`: made moot while on — this line is its last. */
   private playing: { def: TransmissionDef; index: number; age: number; hold: number; last?: boolean } | null = null
   private quiet = 0
+  /** How many times each `turn` transmission has been on. */
+  private readonly turns = new Map<string, number>()
   private readonly lineListeners: ((line: ActiveLine | null) => void)[] = []
 
   constructor(private readonly events: EventBus) {
@@ -183,7 +187,7 @@ export class CommsSystem {
     const p = this.playing
     if (!p) return null
     const l = p.def.lines[p.index]!
-    return { id: p.def.id, from: l.from, text: l.text, index: p.index, of: p.def.lines.length, age: p.age, hold: p.hold }
+    return { id: p.def.id, from: l.from, text: l.text, index: p.index, of: p.def.turn ? 1 : p.def.lines.length, age: p.age, hold: p.hold }
   }
 
   /** Has it played (since the last reset)? */
@@ -197,7 +201,7 @@ export class CommsSystem {
     if (p) {
       p.age += dt
       if (p.age < p.hold) return
-      const more = !p.last && p.index + 1 < p.def.lines.length
+      const more = !p.last && !p.def.turn && p.index + 1 < p.def.lines.length
       // An urgent one waiting: this one gives way now, at the end of its line, and carries on after it.
       const urgent = !p.def.urgent && this.queue.length > 0 && this.defs.get(this.queue[0]!.id)?.urgent === true
       if (more && urgent) {
@@ -232,9 +236,9 @@ export class CommsSystem {
     this.queue.shift()
     const def = this.defs.get(next.id)
     if (!def) return
-    const from = next.from ?? 0
+    const from = next.from ?? (def.turn ? this.nextTurn(def) : 0)
     this.playing = { def, index: from, age: 0, hold: this.holdOf(def, from) }
-    if (from === 0) this.events.emit('comms:started', { id: def.id })
+    if (from === 0 || def.turn) this.events.emit('comms:started', { id: def.id })
     this.announce()
   }
 
@@ -286,6 +290,13 @@ export class CommsSystem {
     else this.moot.add(id)
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === id) this.queue.splice(i, 1)
     if (this.playing?.def.id === id) this.playing.last = true
+  }
+
+  /** Which of a `turn` transmission's lines is said this time. */
+  private nextTurn(def: TransmissionDef): number {
+    const n = this.turns.get(def.id) ?? 0
+    this.turns.set(def.id, n + 1)
+    return n % def.lines.length
   }
 
   private holdOf(def: TransmissionDef, index: number): number {

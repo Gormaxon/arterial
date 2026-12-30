@@ -10,6 +10,7 @@
 import * as THREE from 'three'
 import { MeshBVH, ExtendedTriangle } from 'three-mesh-bvh'
 import { resolveCapsuleBox } from './capsule'
+import { facing, met, rayThrough, rayTrees, type RayTree } from './rays'
 
 /** A push direction steeper than this counts as floor. ~53° — steep enough to stand on. */
 const GROUND_NORMAL_Y = 0.6
@@ -122,7 +123,6 @@ const _ray = new THREE.Ray()
 const _hitPoint = new THREE.Vector3()
 const _hitNormal = new THREE.Vector3()
 const _rayHit = { distance: 0, point: _hitPoint, normal: _hitNormal }
-const _castRay = new THREE.Ray()
 const _wallFrom = new THREE.Vector3()
 const _wallDir = new THREE.Vector3()
 
@@ -210,6 +210,8 @@ export interface CollisionChunk {
   id: number
   bounds: THREE.Box3
   bvh: MeshBVH
+  /** The same tree, as a ray goes through it (physics/rays.ts). */
+  trees: RayTree[]
   /** Solid to movement only: resolving pushes out of it, rays pass it (Buildable.movementOnly). */
   movementOnly: boolean
   /** Per triangle, in ORIGINAL (pre-BVH) order, the owning entity's global index. */
@@ -266,7 +268,7 @@ export class CollisionSystem {
     geometry.computeBoundingBox()
     const bvh = new MeshBVH(geometry)
     // Read the index AFTER building: MeshBVH is what creates and permutes it.
-    const chunk: CollisionChunk = { id: this.nextChunkId++, bounds: geometry.boundingBox!.clone(), bvh, movementOnly, owners, geometryIndex: geometry.index!.array, corners: 0 }
+    const chunk: CollisionChunk = { id: this.nextChunkId++, bounds: geometry.boundingBox!.clone(), bvh, trees: rayTrees(bvh), movementOnly, owners, geometryIndex: geometry.index!.array, corners: 0 }
     // (Every corner's place summed in any order: a wall moved inside its cell, the cell's box and count the same, is a change.)
     const at = geometry.getAttribute('position')
     let sum = 0
@@ -670,40 +672,69 @@ export class CollisionSystem {
     }
   }
 
-  /** Nearest static hit along a ray. Used for line of sight, decals and hitscan. */
-  /** `side`: which faces count; the default, only those turned toward the ray. */
-  raycast(origin: THREE.Vector3, direction: THREE.Vector3, far: number, side: THREE.Side = THREE.FrontSide): THREE.Intersection | null {
-    if (this.rayList.length === 0) return null
-    _castRay.set(origin, direction)
-    let best: THREE.Intersection | null = null
+  /** Every tree a ray goes through. */
+  get rayTrees(): RayTree[] {
+    return this.rayList.flatMap((c) => c.trees)
+  }
+
+  /** The cell and the tree the last ray met something in. */
+  private metChunk: CollisionChunk | null = null
+  private metTree: RayTree | null = null
+
+  /**
+   * Is there a static surface along this ray, no farther than `far`? The nearest is told in `met` (its way of facing only
+   * once `metFacing` is asked), until the next ray. Nothing is made: for whoever looks a whole level over (engine/
+   * navgrid.ts, entities/rooms.ts), and under every other cast here. `side`: which faces count.
+   */
+  meets(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, far: number, side: THREE.Side = THREE.FrontSide): boolean {
     let reach = far
-    // The box the ray sweeps: a cell outside it is passed over on six comparisons, before the slab test's divisions — a
-    // short ray (a falling body's joint, a floor under a foot) was tested against every cell of the level.
-    const x0 = origin.x, y0 = origin.y, z0 = origin.z
-    const swept = Number.isFinite(far)
-    const x1 = x0 + direction.x * far, y1 = y0 + direction.y * far, z1 = z0 + direction.z * far
-    const minX = Math.min(x0, x1), maxX = Math.max(x0, x1)
-    const minY = Math.min(y0, y1), maxY = Math.max(y0, y1)
-    const minZ = Math.min(z0, z1), maxZ = Math.max(z0, z1)
+    let found = false
+    // The box the ray sweeps: a cell outside it is passed over on six comparisons — a short ray (a falling body's joint, a
+    // floor under a foot) was tested against every cell of the level.
+    const swept = far < Infinity
+    const x1 = ox + dx * far, y1 = oy + dy * far, z1 = oz + dz * far
+    const minX = ox < x1 ? ox : x1, maxX = ox < x1 ? x1 : ox
+    const minY = oy < y1 ? oy : y1, maxY = oy < y1 ? y1 : oy
+    const minZ = oz < z1 ? oz : z1, maxZ = oz < z1 ? z1 : oz
     // (Not the cells solid to movement only: what is in them, high in a room, is for you to bump into, not to stop a look.)
     const chunks = this.rayList
     for (let ci = 0; ci < chunks.length; ci++) {
       const chunk = chunks[ci]!
-      const b = chunk.bounds
-      if (swept && (b.min.x > maxX || b.max.x < minX || b.min.y > maxY || b.max.y < minY || b.min.z > maxZ || b.max.z < minZ)) continue
-      // Only cells the ray enters within what it has left to travel.
-      if (!chunk.bounds.containsPoint(origin)) {
-        if (!_castRay.intersectBox(chunk.bounds, _hitPoint)) continue
-        if (_hitPoint.distanceTo(origin) > reach) continue
-      }
-      const hit = chunk.bvh.raycastFirst(_castRay, side, 0, reach)
-      if (hit && hit.faceIndex !== undefined && hit.faceIndex !== null) {
-        reach = hit.distance
-        hit.faceIndex = chunk.id * FACE_STRIDE + hit.faceIndex
-        best = hit
+      const trees = chunk.trees
+      for (let i = 0; i < trees.length; i++) {
+        const t = trees[i]!
+        const b = t.box
+        if (swept && (b[0]! > maxX || b[3]! < minX || b[2]! > maxZ || b[5]! < minZ || b[1]! > maxY || b[4]! < minY)) continue
+        if (!rayThrough(t, ox, oy, oz, dx, dy, dz, reach, side)) continue
+        reach = met.distance
+        found = true
+        this.metChunk = chunk
+        this.metTree = t
       }
     }
-    return best
+    return found
+  }
+
+  /** What the last ray met (`meets`), and the way that faces (`metFacing`). */
+  readonly met: Readonly<typeof met> = met
+  metFacing(): Readonly<typeof met> {
+    facing(this.metTree!)
+    return met
+  }
+
+  /** Nearest static hit along a ray. Used for line of sight, decals and hitscan. */
+  /** `side`: which faces count; the default, only those turned toward the ray. */
+  raycast(origin: THREE.Vector3, direction: THREE.Vector3, far: number, side: THREE.Side = THREE.FrontSide): THREE.Intersection | null {
+    if (!this.meets(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, far, side)) return null
+    facing(this.metTree!)
+    const index = this.metTree!.index
+    const i = met.triangle * 3
+    return {
+      distance: met.distance,
+      point: new THREE.Vector3(met.x, met.y, met.z),
+      face: { a: index[i]!, b: index[i + 1]!, c: index[i + 2]!, normal: new THREE.Vector3(met.nx, met.ny, met.nz), materialIndex: 0 },
+      faceIndex: this.metChunk!.id * FACE_STRIDE + met.triangle,
+    } as THREE.Intersection
   }
 
   /**
@@ -758,13 +789,13 @@ export class CollisionSystem {
   ): RayHit | null {
     let found = false
 
-    const staticHit = level ? this.raycast(origin, direction, far) : null
-    if (staticHit) {
-      _anyHit.distance = staticHit.distance
-      _anyHit.point.copy(staticHit.point)
-      _anyHit.normal.copy(staticHit.face?.normal ?? direction)
+    if (level && this.meets(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, far)) {
+      facing(this.metTree!)
+      _anyHit.distance = met.distance
+      _anyHit.point.set(met.x, met.y, met.z)
+      _anyHit.normal.set(met.nx, met.ny, met.nz)
       _anyHit.body = null
-      _anyHit.faceIndex = staticHit.faceIndex ?? -1
+      _anyHit.faceIndex = this.metChunk!.id * FACE_STRIDE + met.triangle
       found = true
     }
 

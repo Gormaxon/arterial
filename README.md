@@ -63,7 +63,9 @@ compiled down) and on the GPU, and that buys it a lot:
 - What surfaces are made of (stone, steel, grating, lava), for sounds and ricochets.
 
 **physics/** — the collision system: a BVH over the baked level, moving bodies (boxes, or anything turned about an
-upright axis: a dish, a turntable), ray casts, capsule tests.
+upright axis: a dish, a turntable), ray casts, capsule tests. For whoever asks thousands of times:
+rays in plain numbers with nothing made (`CollisionSystem.meets`), and `Columns`, the level's triangles laid over a
+grid, which tells what is under and over each square and what stands in it without a ray.
 
 **core/** — a fixed-step loop (120 Hz simulation, interpolated rendering), input with pointer lock (and, with `holdKeyboard`, fullscreen with the keyboard locked, for games whose keys are Ctrl shortcuts), persisted
 settings.

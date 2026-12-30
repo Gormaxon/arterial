@@ -25,6 +25,8 @@
 
 import * as THREE from 'three'
 import type { CollisionSystem } from '../physics/collision'
+import { Columns, NOTHING, OTHER, TOP, UNSURE } from '../physics/columns'
+import { met } from '../physics/rays'
 
 /** Metres a cell is across. */
 export const NAV_CELL = 1
@@ -63,10 +65,6 @@ const PX = 0
 const NX = 1
 const PZ = 2
 const NZ = 3
-
-const _o = new THREE.Vector3()
-const _d = new THREE.Vector3()
-const _down = new THREE.Vector3(0, -1, 0)
 
 /** Something solid that moves, as the grid sees it: its box, or the boxes of its pieces (physics/collision.ts). */
 export interface NavSolid {
@@ -179,32 +177,41 @@ export class NavGrid {
     const nx = Math.max(1, Math.ceil((b.max.x - b.min.x) / NAV_CELL))
     const nz = Math.max(1, Math.ceil((b.max.z - b.min.z) / NAV_CELL))
     const cells = nx * nz
-    // Each square's floors, from the top down: one ray down through the whole column at a time, both faces of every
-    // surface met. A floor is a surface's top with open air over it, HEAD at least, up to the last thing above — not
-    // the top of a slab under another's top (inside a wall: its floor runs under it), not under a pipe.
+    // Each square's floors, from the top down, every surface over its middle one after another, whichever way it faces
+    // (physics/columns.ts). A floor is a surface's top with open air over it, HEAD at least, up to the last thing above —
+    // not the top of a slab under another's top (inside a wall: its floor runs under it), not under a pipe.
     const found = new Float32Array(cells * MAX_LAYERS).fill(NaN)
     const count = new Uint8Array(cells)
     let layers = 0
     const top = b.max.y + 1
     const bottom = b.min.y - 1
+    const { collision } = this
+    const columns = new Columns(collision.rayTrees, b.min.x, b.min.z, NAV_CELL, nx, nz)
+    yield
     for (let z = 0; z < nz; z++) {
+      columns.row(z)
       for (let x = 0; x < nx; x++) {
         const c = z * nx + x
-        _o.set(b.min.x + (x + 0.5) * NAV_CELL, top, b.min.z + (z + 0.5) * NAV_CELL)
         // The last surface met over the one now, and whether there was open air under it (an underside, or the sky).
         let aboveY = Infinity
         let openUnder = true
-        for (let k = 0; k < MAX_HITS && _o.y > bottom; k++) {
-          const hit = this.collision.raycast(_o, _down, _o.y - bottom, THREE.DoubleSide)
-          if (!hit) break
-          const ny = hit.face?.normal.y ?? 0
-          const y = hit.point.y
-          if (ny > 0.5) {
+        let from = top
+        for (let k = 0; k < MAX_HITS && from > bottom; k++) {
+          let kind = columns.under(x, from, from - bottom)
+          let y = columns.y
+          if (kind === UNSURE) {
+            // (Two faces at one height: which of them a ray down there meets.)
+            if (!collision.meets(b.min.x + (x + 0.5) * NAV_CELL, from, b.min.z + (z + 0.5) * NAV_CELL, 0, -1, 0, from - bottom, THREE.DoubleSide)) break
+            kind = collision.metFacing().ny > 0.5 ? TOP : OTHER
+            y = met.y
+          }
+          if (kind === NOTHING) break
+          if (kind === TOP) {
             if (openUnder && aboveY - y >= HEAD && count[c]! < MAX_LAYERS) found[c * MAX_LAYERS + count[c]!++] = y
             openUnder = false
           } else openUnder = true
           aboveY = y
-          _o.y = y - 0.002
+          from = y - 0.002
         }
         if (count[c]! > layers) layers = count[c]!
       }
@@ -216,16 +223,29 @@ export class NavGrid {
     for (let c = 0; c < cells; c++) for (let l = 0; l < count[c]!; l++) floor[l * cells + c] = found[c * MAX_LAYERS + l]!
     const side = new Uint8Array(nodes)
     const link = new Int8Array(nodes * 4).fill(-1)
+    // Where something stands at a man's knee over each floor (LEVEL), or up to a climb higher (ABOVE), in its square: only
+    // there are rays cast for walls. Most of a level is open floor.
+    const LEVEL = 1
+    const ABOVE = 2
+    const stands = new Uint8Array(nodes)
+    columns.standing((c, low, high) => {
+      for (let l = 0; l < count[c]!; l++) {
+        const knee = floor[l * cells + c]! + KNEE
+        if (high < knee || low > knee + CLIMB) continue
+        stands[l * cells + c]! |= low <= knee ? LEVEL | ABOVE : ABOVE
+      }
+    })
+    yield
     // Does the floor climb from `fa` to `fb`, the next square along, a step at a time?
     const climbs = (ax: number, az: number, dx: number, dz: number, fa: number, fb: number): boolean => {
       const up = Math.max(fa, fb)
       let was = fa
       for (let i = 1; i <= CLIMB_PROBES; i++) {
         const k = (i / (CLIMB_PROBES + 1)) * NAV_CELL
-        _o.set(b.min.x + (ax + 0.5) * NAV_CELL + dx * k, up + KNEE, b.min.z + (az + 0.5) * NAV_CELL + dz * k)
-        const hit = this.collision.raycast(_o, _down, KNEE + CLIMB + 0.1)
-        if (!hit || (hit.face?.normal.y ?? 0) <= 0.5 || Math.abs(hit.point.y - was) > STEP) return false
-        was = hit.point.y
+        if (!collision.meets(b.min.x + (ax + 0.5) * NAV_CELL + dx * k, up + KNEE, b.min.z + (az + 0.5) * NAV_CELL + dz * k, 0, -1, 0, KNEE + CLIMB + 0.1)) return false
+        collision.metFacing()
+        if (met.ny <= 0.5 || Math.abs(met.y - was) > STEP) return false
+        was = met.y
       }
       return Math.abs(fb - was) <= STEP
     }
@@ -247,10 +267,8 @@ export class NavGrid {
         if (lb < 0) continue
         const fb = floor[lb * cells + n]!
         if (best > STEP && !climbs(ax, az, dx, dz, fa, fb)) continue
-        const y = Math.max(fa, fb) + KNEE
-        _o.set(b.min.x + (ax + 0.5) * NAV_CELL, y, b.min.z + (az + 0.5) * NAV_CELL)
-        _d.set(dx, 0, dz)
-        if (this.collision.raycast(_o, _d, NAV_CELL, THREE.DoubleSide)) continue
+        const stood = (stands[la * cells + c]! | stands[lb * cells + n]!) & (fa === fb ? LEVEL : ABOVE)
+        if (stood && collision.meets(b.min.x + (ax + 0.5) * NAV_CELL, Math.max(fa, fb) + KNEE, b.min.z + (az + 0.5) * NAV_CELL, dx, 0, dz, NAV_CELL, THREE.DoubleSide)) continue
         link[(la * cells + c) * 4 + out] = lb
         link[(lb * cells + n) * 4 + back] = la
       }
@@ -285,12 +303,12 @@ export class NavGrid {
         const c = z * nx + x
         for (let l = 0; l < count[c]!; l++) {
           const n = l * cells + c
+          if (!(stands[n]! & LEVEL)) continue
           for (let w = 0; w < 4; w++) {
             if (link[n * 4 + w]! >= 0) continue
-            _o.set(b.min.x + (x + 0.5) * NAV_CELL, floor[n]! + KNEE, b.min.z + (z + 0.5) * NAV_CELL)
-            _d.set(w === PX ? 1 : w === NX ? -1 : 0, 0, w === PZ ? 1 : w === NZ ? -1 : 0)
-            const hit = this.collision.raycast(_o, _d, NAV_CELL * 0.5, THREE.DoubleSide)
-            if (hit) wall[n * 4 + w] = hit.distance
+            const dx = w === PX ? 1 : w === NX ? -1 : 0
+            const dz = w === PZ ? 1 : w === NZ ? -1 : 0
+            if (collision.meets(b.min.x + (x + 0.5) * NAV_CELL, floor[n]! + KNEE, b.min.z + (z + 0.5) * NAV_CELL, dx, 0, dz, NAV_CELL * 0.5, THREE.DoubleSide)) wall[n * 4 + w] = met.distance
           }
         }
       }

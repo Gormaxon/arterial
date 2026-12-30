@@ -28,11 +28,10 @@
  */
 
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { surfaceOf } from '../render/materials'
 import { getLevelMaterial, surfaceLayer } from '../render/levelmaterial'
 import { toneOf } from './bake'
-import { boundBox, boundSphere, placedCopy } from '../render/fastgeo'
+import { boundPoints, placeNormals, placePoints, repeat, sphereRound } from '../render/fastgeo'
 import { paintOf, paintSharing, PAINT_ATTRIBUTES } from '../render/paint'
 
 /**
@@ -55,6 +54,38 @@ export interface BatchPart {
   boxes: Float32Array
 }
 const _box = new THREE.Box3()
+
+/** The props of one part of the level as they are merged: where each one's vertices start among the batch's, and the box round it (its low corner, its high one). */
+interface BatchGroup {
+  used: BatchSlot[]
+  from: number[]
+  bounds: number[]
+  vertices: number
+  indices: number
+}
+/** What a prop's vertices carry beside where they are and how they face: drawn in the level's own material; in a shared paint. (In any other, whatever its geometry has.) */
+const SURFACED: readonly string[] = ['uv', 'aSurface']
+const PAINTED: readonly string[] = ['uv', ...PAINT_ATTRIBUTES]
+/**
+ * What every vertex of a slot says alike of `name`: in the level's own material, which surface it is, and its piece's shade and
+ * cast, as the baked level has them (engine/bake.ts), so props of every surface are one draw, like the level; in a shared
+ * paint, its own paint. Null: each vertex says its own, in the slot's geometry.
+ */
+function said(s: BatchSlot, name: string): number[] | null {
+  if (s.layer >= 0 && name === 'aSurface') {
+    const e = s.placer.matrixWorld.elements
+    const tone = toneOf(e[12]!, e[13]!, e[14]!)
+    return [s.layer, tone & 255, (tone >>> 8) & 255, 0]
+  }
+  const p = s.paint
+  if (p) {
+    const [col, rm, glow] = PAINT_ATTRIBUTES
+    if (name === col) return [p[0]!, p[1]!, p[2]!]
+    if (name === rm) return [p[3]!, p[4]!]
+    if (name === glow) return [p[5]!, p[6]!, p[7]!]
+  }
+  return name === 'uv' && !s.geometry.attributes.uv ? [0, 0] : null
+}
 
 /** Told of every run of a slot drawn or collapsed. Nothing listens unless Nikolai Graphics is on (render/rt). */
 let rangeListener: ((slot: BatchSlot, start: number, count: number, visible: boolean) => void) | null = null
@@ -152,68 +183,38 @@ class MaterialBatch {
       p.mesh.geometry.dispose()
     }
     this.parts.length = 0
-    // Each slot's copy in the world, sorted by the part of the level it is in (one group, with no cells).
-    const groups = new Map<string | object | null, { geos: THREE.BufferGeometry[]; used: BatchSlot[]; boxes: number[] }>()
+    // Where each slot's vertices are in the world, all in one list; and, by the box round them, which part of the level it
+    // is in (one group, with no cells).
+    const groups = new Map<string | object | null, BatchGroup>()
+    let total = 0
+    for (const s of this.slots) if (s.count > 0) total += s.geometry.attributes.position!.count
+    const places = new Float32Array(total * 3)
+    let from = 0
     for (const s of this.slots) {
       s.start = -1
       s.part = null
       if (s.count === 0) continue
       s.placer.updateWorldMatrix(true, false)
       s.placedAt.copy(s.placer.matrixWorld)
-      const g = placedCopy(s.geometry, s.placer.matrixWorld)
-      if (s.layer >= 0) {
-        // Drawn in the level's own material: which surface each vertex is, and its piece's shade and cast, as the baked
-        // level has them (engine/bake.ts) — so props of every surface are one draw, like the level.
-        const n = g.attributes.position!.count
-        const surf = new Float32Array(n * 4)
-        const e = s.placer.matrixWorld.elements
-        const tone = toneOf(e[12]!, e[13]!, e[14]!)
-        for (let i = 0; i < n; i++) {
-          surf[i * 4] = s.layer
-          surf[i * 4 + 1] = tone & 255
-          surf[i * 4 + 2] = (tone >>> 8) & 255
-        }
-        g.setAttribute('aSurface', new THREE.BufferAttribute(surf, 4))
-        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'aSurface') g.deleteAttribute(name)
-        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2))
-      }
-      if (s.paint) {
-        // Its own paint at each of its vertices; and nothing else than what every paint's batch carries, to be merged.
-        const n = g.attributes.position!.count
-        const [col, rm, glow] = PAINT_ATTRIBUTES
-        const c = new Float32Array(n * 3), r = new Float32Array(n * 2), e = new Float32Array(n * 3)
-        const p = s.paint
-        for (let i = 0; i < n; i++) {
-          c[i * 3] = p[0]!; c[i * 3 + 1] = p[1]!; c[i * 3 + 2] = p[2]!
-          r[i * 2] = p[3]!; r[i * 2 + 1] = p[4]!
-          e[i * 3] = p[5]!; e[i * 3 + 1] = p[6]!; e[i * 3 + 2] = p[7]!
-        }
-        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name)
-        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2))
-        g.setAttribute(col, new THREE.BufferAttribute(c, 3))
-        g.setAttribute(rm, new THREE.BufferAttribute(r, 2))
-        g.setAttribute(glow, new THREE.BufferAttribute(e, 3))
-      }
-      const { min, max } = boundBox(g, _box)
+      const n = s.geometry.attributes.position!.count
+      placePoints(s.geometry.attributes.position!.array as Float32Array, s.placer.matrixWorld, places, from, n)
+      const { min, max } = boundPoints(places, from, n, _box)
       const cell = !cells ? null : s.between ?? cells.of(_box)
       let group = groups.get(cell)
-      if (!group) groups.set(cell, (group = { geos: [], used: [], boxes: [] }))
-      group.geos.push(g)
+      if (!group) groups.set(cell, (group = { used: [], from: [], bounds: [], vertices: 0, indices: 0 }))
       group.used.push(s)
-      group.boxes.push((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2, (max.x - min.x) / 2, (max.y - min.y) / 2, (max.z - min.z) / 2)
+      group.from.push(from)
+      group.bounds.push(min.x, min.y, min.z, max.x, max.y, max.z)
+      group.vertices += n
+      group.indices += s.count
+      from += n
     }
-    for (const [cell, { geos, used, boxes }] of groups) {
-      const merged = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false)
-      if (geos.length > 1) for (const p of geos) p.dispose()
-      if (!merged || !merged.index) continue
-      let at = 0
-      for (const s of used) {
-        s.start = at
-        at += s.count
-      }
-      merged.index.setUsage(THREE.DynamicDrawUsage)
-      boundSphere(merged)
-      merged.boundingBox = boundBox(merged, new THREE.Box3())
+    for (const [cell, group] of groups) {
+      const merged = this.merge(group, places, groups.size === 1)
+      if (!merged?.index) continue
+      const { used, bounds } = group
+      const boxes: number[] = []
+      for (let i = 0; i < bounds.length; i += 6) for (const k of [1, -1]) for (let j = 0; j < 3; j++) boxes.push((bounds[i + j + 3]! + k * bounds[i + j]!) / 2)
       // Its vertices are the graphics chip's alone once they are there, as the level's are (chunks.ts): a hundred megabytes of
       // a big level's props lay here unread. What they are merged from stays (the slots'), and the index, whose runs are
       // collapsed and put back. (So it cannot be ray-cast: the collision answers that.)
@@ -245,6 +246,67 @@ class MaterialBatch {
         else this.setRange(s, 0, s.count, false)
       }
     }
+  }
+
+  /**
+   * The props of one part of the level as one mesh's geometry, each written once, straight to where it goes. (They were copied
+   * prop by prop, moved, measured, and copied again into one: ten of the seconds the Chromebook took over the power plant,
+   * and all of a batch's props in its memory twice.) `places`: where the batch's every vertex is; `whole`: they are all this
+   * part's, and that list is its own.
+   */
+  private merge({ used, from, bounds, vertices, indices }: BatchGroup, places: Float32Array, whole: boolean): THREE.BufferGeometry | null {
+    const first = used[0]!
+    const names = first.layer >= 0 ? SURFACED : first.paint ? PAINTED : Object.keys(first.geometry.attributes).filter((n) => n !== 'position' && n !== 'normal')
+    const position = whole ? places : new Float32Array(vertices * 3)
+    const normal = new Float32Array(vertices * 3)
+    const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices)
+    // What else its vertices carry: each slot's own, or one value for all of them (`said`).
+    const carried = names.map((name) => {
+      const own = first.geometry.attributes[name] as THREE.BufferAttribute | undefined
+      const one = said(first, name)
+      const size = one ? one.length : own!.itemSize
+      const Kind = (one ? Float32Array : own!.array.constructor) as Float32ArrayConstructor
+      return { name, size, Kind, normalized: !one && own!.normalized, array: new Kind(vertices * size) }
+    })
+    const box = new THREE.Box3()
+    let at = 0
+    let start = 0
+    for (let i = 0; i < used.length; i++) {
+      const s = used[i]!
+      const { attributes } = s.geometry
+      const n = attributes.position!.count
+      if (!whole) position.set(places.subarray(from[i]! * 3, (from[i]! + n) * 3), at * 3)
+      if (attributes.normal) placeNormals(attributes.normal.array as Float32Array, s.placer.matrixWorld, normal, at, n)
+      for (const c of carried) {
+        const one = said(s, c.name)
+        if (one) {
+          repeat(c.array, at * c.size, one, n)
+          continue
+        }
+        const own = attributes[c.name] as THREE.BufferAttribute | undefined
+        if (!own || own.itemSize !== c.size || own.array.constructor !== c.Kind || own.normalized !== c.normalized) {
+          console.error(`batches: a prop of ${this.material.name || this.material.type} carries no ${c.name} like the others' in its batch`)
+          return null
+        }
+        c.array.set(own.array, at * c.size)
+      }
+      const idx = s.geometry.index!.array
+      if (at === 0) index.set(idx, start)
+      else for (let k = 0, o = start; k < s.count; k++, o++) index[o] = idx[k]! + at
+      s.start = start
+      start += s.count
+      at += n
+      box.min.set(Math.min(box.min.x, bounds[i * 6]!), Math.min(box.min.y, bounds[i * 6 + 1]!), Math.min(box.min.z, bounds[i * 6 + 2]!))
+      box.max.set(Math.max(box.max.x, bounds[i * 6 + 3]!), Math.max(box.max.y, bounds[i * 6 + 4]!), Math.max(box.max.z, bounds[i * 6 + 5]!))
+    }
+    const merged = new THREE.BufferGeometry()
+    merged.setAttribute('position', new THREE.BufferAttribute(position, 3))
+    merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+    for (const c of carried) merged.setAttribute(c.name, new THREE.BufferAttribute(c.array, c.size, c.normalized))
+    merged.setIndex(new THREE.BufferAttribute(index, 1).setUsage(THREE.DynamicDrawUsage))
+    merged.boundingBox = box
+    merged.boundingSphere = sphereRound(position, box, bounds, used.map((s) => s.geometry.attributes.position!.count))
+    return merged
   }
 
   /** Follow each slot's placer being hidden or shown. */

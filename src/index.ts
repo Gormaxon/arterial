@@ -34,6 +34,8 @@ export * from './engine/particles'
 
 // Physics.
 export { CollisionSystem, createContacts, type DynamicBody, type RayHit, type Contacts } from './physics/collision'
+export { rayTrees, rayThrough, facing, met, type RayTree } from './physics/rays'
+export { Columns, NOTHING, TOP, OTHER, UNSURE } from './physics/columns'
 export { resolveCapsuleBox, type BoxHit } from './physics/capsule'
 export { resolveCapsuleLathe, rayLathe, latheMeetsBox, latheReach, type Lathe } from './physics/lathe'
 

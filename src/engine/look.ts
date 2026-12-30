@@ -27,6 +27,8 @@ export const LOOK_MATERIALS = {
   panel: { label: 'Painted panel', surface: 'panel', shine: 14 },
   concrete: { label: 'Concrete', surface: 'concrete', shine: 10 },
   dark: { label: 'Dark', surface: 'dark', shine: 14 },
+  // Glazed white tiles (tools/rt/tiles.py), in bunker's place: a level with them anywhere shows them wherever it has bunker.
+  tiles: { label: 'White tiles', surface: 'bunker', shine: 58 },
 } as const satisfies Record<string, { label: string; surface: SurfaceKey; shine: number }>
 
 export type LookMaterial = keyof typeof LOOK_MATERIALS

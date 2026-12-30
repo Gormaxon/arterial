@@ -95,6 +95,8 @@ export function joinEnds(all: readonly Buildable[]): number {
       b.ends = ends
       changed++
     }
+    // And whatever else of its shape goes by what stands round it.
+    b.meetNeighbours(owners, boxes)
   }
   return changed
 }

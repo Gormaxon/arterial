@@ -178,6 +178,20 @@ export abstract class Buildable extends Entity {
   /** Simplified collision volumes, in local space. */
   abstract collisionBoxes(): BoxSpec[]
 
+  /**
+   * Its solid shape as triangles of its own, for what no few boxes fit (a round pipe round a bend): nine numbers each, in
+   * local space, wound anticlockwise seen from outside. Beside its boxes, or null (the default).
+   */
+  collisionTriangles(): Float32Array | null {
+    return null
+  }
+
+  /**
+   * Asked before every bake (engine/joins.ts), once it is known where everything stands: what of its shape is decided by
+   * what is round it (what holds a pipe up). `boxes` are the world boxes of `owners`, the solid pieces, six numbers each.
+   */
+  meetNeighbours(_owners: readonly Buildable[], _boxes: Float64Array): void {}
+
   /** Surface boxes of a buildable with no bake key, and the size they were made at. */
   private ownBoxes: SurfaceBox[] | null = null
   private ownBoxesAt = new THREE.Vector3()

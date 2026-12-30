@@ -423,35 +423,50 @@ export function bakeCell(entities: Buildable[], indexOf: (b: Buildable) => numbe
 
   // --- collision -----------------------------------------------------------------
   if (!want.collision) return { layers, collision: null, owners: new Uint32Array(0), movement: null, movementOwners: new Uint32Array(0), collisionTriangles: 0, renderTriangles, detailTriangles, culledTriangles }
-  const lists: Lists = { all: [], count: 0 }
-  const moveLists: Lists = { all: [], count: 0 }
+  const lists: Lists = { all: [], count: 0, triangles: 0 }
+  const moveLists: Lists = { all: [], count: 0, triangles: 0 }
   for (const entity of entities) {
     const boxes = boxesFor(entity)
-    if (boxes.length === 0) continue
+    const mesh = entity.collisionTriangles()
+    if (boxes.length === 0 && !mesh?.length) continue
     const into = entity.movementOnly ? moveLists : lists
     into.count += boxes.length
+    if (mesh) into.triangles += mesh.length / 9
     _m.copy(entity.object.matrix)
-    into.all.push({ boxes, owner: indexOf(entity), e: Float32Array.from(_m.elements) })
+    into.all.push({ boxes, mesh, owner: indexOf(entity), e: Float32Array.from(_m.elements) })
   }
   const solid = stampBoxes(lists)
   const movement = stampBoxes(moveLists)
   return { layers, collision: solid.geometry, owners: solid.owners, movement: movement.geometry, movementOwners: movement.owners, collisionTriangles: solid.owners.length + movement.owners.length, renderTriangles, detailTriangles, culledTriangles }
 }
 
-/** Entities' collision boxes, each list with its entity's matrix and index, and how many boxes in all. */
+/** Entities' collision boxes and triangles, each list with its entity's matrix and index, and how many of both in all. */
 interface Lists {
-  all: { boxes: import('../prefabs/geometry').BoxSpec[]; owner: number; e: Float32Array }[]
+  all: { boxes: import('../prefabs/geometry').BoxSpec[]; mesh: Float32Array | null; owner: number; e: Float32Array }[]
   count: number
+  triangles: number
 }
 
-/** The boxes as a triangle soup in the world (12 a box), and each triangle's owner. */
+/** The boxes (12 triangles each) and the triangles as one triangle soup in the world, and each triangle's owner. */
 function stampBoxes(lists: Lists): { geometry: THREE.BufferGeometry | null; owners: Uint32Array } {
-  const owners = new Uint32Array(lists.count * 12)
-  if (lists.count === 0) return { geometry: null, owners }
-  const out = new Float32Array(lists.count * 36 * 3)
+  const total = lists.count * 12 + lists.triangles
+  const owners = new Uint32Array(total)
+  if (total === 0) return { geometry: null, owners }
+  const out = new Float32Array(total * 9)
   let o = 0
   let tri = 0
-  for (const { boxes, owner, e } of lists.all) {
+  for (const { boxes, mesh, owner, e } of lists.all) {
+    if (mesh) {
+      for (let i = 0; i < mesh.length; i += 3) {
+        const x = mesh[i]!
+        const y = mesh[i + 1]!
+        const z = mesh[i + 2]!
+        out[o++] = e[0]! * x + e[4]! * y + e[8]! * z + e[12]!
+        out[o++] = e[1]! * x + e[5]! * y + e[9]! * z + e[13]!
+        out[o++] = e[2]! * x + e[6]! * y + e[10]! * z + e[14]!
+      }
+      for (let t = 0; t < mesh.length / 9; t++) owners[tri++] = owner
+    }
     for (const b of boxes) {
       for (let i = 0; i < 36; i++) {
         const x = CUBE[i * 3]! * b.w + b.x

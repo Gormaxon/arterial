@@ -124,9 +124,9 @@ const DEFAULT_CAPACITY: ParticleCapacity = { soft: 1024, smoke: 512, glow: 2048,
 
 export class ParticleWorld {
   // (256: the effects the game registers outgrew 192 — the enemy's spawn flash and the ceiling's break, 2026-11-14;
-  // 320: and 256 — the RPG-7's flash, back-blast and rocket trail, 2026-12-21; 416: and 320 — Xuanwu's own, 2026-12-29.
-  // 1248 rows of 64: a 1.3 MB texture.)
-  readonly ramps = new RampTable(416)
+  // 320: and 256 — the RPG-7's flash, back-blast and rocket trail, 2026-12-21; 416: and 320 — Xuanwu's own, 2026-12-29;
+  // 512: and 416 — a shell's, 2026-12-31. 1536 rows of 64: a 1.5 MB texture.)
+  readonly ramps = new RampTable(512)
   readonly effects = new EffectRegistry(this.ramps)
   /** Every batch and chunk pool. Added to the world scene, and drawn fresh each frame under frame generation. */
   readonly root = new THREE.Group()

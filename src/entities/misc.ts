@@ -7,6 +7,7 @@
 
 import * as THREE from 'three'
 import { Entity, bool, num, str, vec3, type EntityDef } from '../engine/entity'
+import { START_PREFIX } from '../engine/quests'
 import { round } from './brush'
 import type { PointSource } from '../engine/lightpool'
 
@@ -36,6 +37,14 @@ export interface TriggerEvent {
   /** The event name the designer set, echoed for convenience. */
   event: string
 }
+
+/**
+ * How much further than its box what begins a mission reaches (START_PREFIX): to either side along its longer one, and up. It
+ * stands across the way out of where you land, a metre short of the walls and four of the sixteen to the roof: a running jump
+ * and a dash went over it, the mission never began and nothing in it counted (2026-12-31; Level 7's case is there to be taken).
+ * Not its `size`: the box is what is drawn in build mode, and a level's decoration keeps clear of it (levels/nooks.ts).
+ */
+const BEGINS = { side: 2, up: 12 } as const
 
 /**
  * An invisible box that emits an event when the player enters or leaves it.
@@ -141,6 +150,12 @@ export class TriggerVolume extends Entity {
     const p = this.object.position
     this.aabb.min.set(p.x - this.size.x / 2, p.y - this.size.y / 2, p.z - this.size.z / 2)
     this.aabb.max.set(p.x + this.size.x / 2, p.y + this.size.y / 2, p.z + this.size.z / 2)
+    if (this.event.startsWith(START_PREFIX)) {
+      const along = this.size.x >= this.size.z ? 'x' : 'z'
+      this.aabb.min[along] -= BEGINS.side
+      this.aabb.max[along] += BEGINS.side
+      this.aabb.max.y += BEGINS.up
+    }
     // Your feet or your middle (2026-12-03 the user: "I have to jump and at very specific timing hit E otherwise it
     // doesn't appear" — a volume whose floor sat a hand over the deck took you only in the air).
     const feet = this.world.playerPosition

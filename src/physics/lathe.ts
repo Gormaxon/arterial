@@ -31,6 +31,58 @@ const _rayPoint = new THREE.Vector3()
 const _rayNormal = new THREE.Vector3()
 const _rayHit = { distance: 0, point: _rayPoint, normal: _rayNormal }
 
+/** A round bar lying any way, from the middle of one end to that of the other, about the middle of what it belongs to. */
+export interface Bar {
+  from: readonly [number, number, number]
+  to: readonly [number, number, number]
+  r: number
+}
+
+/** No flatter a side than leaves this much of the round off (metres). */
+const FACET = 0.015
+
+const sidesOf = (r: number): number => Math.max(12, Math.ceil(Math.PI / Math.acos(1 - FACET / Math.max(0.1, r))))
+
+/**
+ * The bodies and the bars as triangles, for a level's own solid (Buildable.collisionTriangles): nine numbers each, about the
+ * middle of what they belong to, wound anticlockwise seen from outside. As many sides as the widest of each needs.
+ */
+export function latheTriangles(all: readonly Lathe[], bars: readonly Bar[] = []): Float32Array {
+  const out: number[] = []
+  for (const { from, to, r } of bars) {
+    const along = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize()
+    const u = new THREE.Vector3(Math.abs(along.y) < 0.9 ? 0 : 1, Math.abs(along.y) < 0.9 ? 1 : 0, 0).cross(along).normalize()
+    const v = new THREE.Vector3().crossVectors(along, u)
+    const sides = sidesOf(r)
+    const at = (end: readonly [number, number, number], k: number): [number, number, number] => {
+      const [c, s] = [Math.cos((k / sides) * Math.PI * 2) * r, Math.sin((k / sides) * Math.PI * 2) * r]
+      return [end[0] + u.x * c + v.x * s, end[1] + u.y * c + v.y * s, end[2] + u.z * c + v.z * s]
+    }
+    for (let k = 0; k < sides; k++) {
+      const [a, b, c, d] = [at(from, k), at(from, k + 1), at(to, k), at(to, k + 1)]
+      out.push(...a, ...b, ...d, ...a, ...d, ...c, ...from, ...b, ...a, ...to, ...c, ...d)
+    }
+  }
+  for (const l of all) {
+    const p = l.profile
+    const sides = sidesOf(latheReach(l))
+    for (let j = p.length - 2, i = 0; i < p.length; j = i, i += 2) {
+      const ar = p[j]!
+      const ay = p[j + 1]!
+      const br = p[i]!
+      const by = p[i + 1]!
+      if ((ar === 0 && br === 0) || (ar === br && ay === by)) continue
+      for (let k = 0; k < sides; k++) {
+        const [f, g] = [(k / sides) * Math.PI * 2, ((k + 1) / sides) * Math.PI * 2]
+        const [cf, sf, cg, sg] = [Math.cos(f), Math.sin(f), Math.cos(g), Math.sin(g)]
+        if (ar > 0) out.push(l.x + ar * cf, ay, l.z + ar * sf, l.x + br * cf, by, l.z + br * sf, l.x + ar * cg, ay, l.z + ar * sg)
+        if (br > 0) out.push(l.x + ar * cg, ay, l.z + ar * sg, l.x + br * cf, by, l.z + br * sf, l.x + br * cg, by, l.z + br * sg)
+      }
+    }
+  }
+  return new Float32Array(out)
+}
+
 /** The furthest it reaches out from its axis. */
 export function latheReach(l: Lathe): number {
   let r = 0

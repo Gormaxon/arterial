@@ -50,6 +50,8 @@ const MAX_HITS = 64
 const ON_FLOOR = 2.5
 /** Cells beyond this many from you are not worked out: an enemy that far off walks straight at you until it is nearer. */
 const FIELD_REACH = 90
+/** And on the way to a place that stays where it is (wayTo): worked out once, so further. */
+const WAY_REACH = 180
 const UNREACHED = 0xffff
 /** How often a second the field is worked out again (sooner when you move to another cell). */
 const FIELD_HZ = 4
@@ -71,6 +73,16 @@ export interface NavSolid {
   solid: boolean
   aabb: THREE.Box3
   walkRound?: readonly THREE.Box3[]
+}
+
+/**
+ * A way to a place that stays where it is (NavGrid.wayTo): a field of its own over the same squares, worked out once, a
+ * slice a frame after the one to you, and again if the level's floors change. For who is sent somewhere, not after you.
+ */
+export class NavWay {
+  /** Cells to it, per node; null: not worked out yet. */
+  dist: Uint16Array | null = null
+  constructor(readonly at: THREE.Vector3) {}
 }
 
 export class NavGrid {
@@ -114,6 +126,9 @@ export class NavGrid {
   private qHead = 0
   private qTail = 0
   private filling = false
+  /** The ways asked for (wayTo), and the one of them being worked out. */
+  private readonly ways: NavWay[] = []
+  private wayFilling: NavWay | null = null
   /** The node the field leads to (-1: none yet), and the one being worked out toward. */
   private target = -1
   private fillTarget = -1
@@ -136,6 +151,8 @@ export class NavGrid {
    * each time, it was seconds of a slow machine's frames after every restart.
    */
   forget(): void {
+    this.ways.length = 0
+    this.wayFilling = null
     this.fieldReady = false
     this.perch = null
     this.filling = false
@@ -328,6 +345,8 @@ export class NavGrid {
     this.next = new Uint16Array(nodes).fill(UNREACHED)
     this.blocked = new Uint8Array(nodes)
     this.queue = new Int32Array(nodes)
+    for (const w of this.ways) w.dist = null
+    this.wayFilling = null
     this.filling = false
     this.fieldReady = false
     this.target = -1
@@ -426,10 +445,43 @@ export class NavGrid {
     const goalNode = this.goalNode(goal)
     this.perch = this.perchAt(goal, goalNode, solids)
     if (!this.filling) {
+      // (A way that is wanted has its turn between two of the ones to you, over what stood about as the last was begun.)
+      if (this.fieldReady && (this.wayFilling || this.ways.some((w) => !w.dist))) {
+        this.fillWay(until)
+        return
+      }
       if (goalNode < 0 || (goalNode === this.target && this.sinceFill < 1 / FIELD_HZ)) return
       this.beginFill(goalNode, solids)
     }
     this.fill(until)
+  }
+
+  /** The way to `at`, a place that stays where it is: asked with `toward` and `distanceAt` once it has been worked out. */
+  wayTo(at: THREE.Vector3): NavWay {
+    for (const w of this.ways) if (w.at.distanceToSquared(at) < 0.01) return w
+    const w = new NavWay(at.clone())
+    this.ways.push(w)
+    return w
+  }
+
+  private fillWay(until: number): void {
+    if (!this.wayFilling) {
+      const w = this.ways.find((q) => !q.dist)!
+      const goal = this.goalNode(w.at)
+      if (goal < 0) {
+        w.dist = new Uint16Array(this.floor.length).fill(UNREACHED)
+        return
+      }
+      this.wayFilling = w
+      this.next.fill(UNREACHED)
+      this.next[goal] = 0
+      this.queue[0] = goal
+      this.qHead = 0
+      this.qTail = 1
+    }
+    if (!this.spread(until)) return
+    this.wayFilling.dist = this.next.slice()
+    this.wayFilling = null
   }
 
   /**
@@ -512,6 +564,19 @@ export class NavGrid {
   }
 
   private fill(until: number): void {
+    if (!this.spread(until)) return
+    // Done: this field takes over.
+    const t = this.dist
+    this.dist = this.next
+    this.next = t
+    this.target = this.fillTarget
+    this.filling = false
+    this.sinceFill = 0
+    this.fieldReady = true
+  }
+
+  /** The field being worked out carried on from where it had got to: true once it is all of it. */
+  private spread(until: number): boolean {
     // The four ways out of each node written out, on locals: a method call and its property loads for every neighbour
     // of every node was a microsecond each without the optimising compiler.
     const nx = this.nx
@@ -520,13 +585,14 @@ export class NavGrid {
     const queue = this.queue
     const blocked = this.blocked
     const link = this.link
+    const reach = this.wayFilling ? WAY_REACH : FIELD_REACH
     let head = this.qHead
     let tail = this.qTail
     let n = 0
     while (head < tail) {
       const a = queue[head++]!
       const d = next[a]! + 1
-      if (d <= FIELD_REACH) {
+      if (d <= reach) {
         const c = a % cells
         const x = c % nx
         const o = a * 4
@@ -545,30 +611,25 @@ export class NavGrid {
       if ((++n & 63) === 0 && performance.now() > until) {
         this.qHead = head
         this.qTail = tail
-        return
+        return false
       }
     }
     this.qHead = head
     this.qTail = tail
-    // Done: this field takes over.
-    const t = this.dist
-    this.dist = this.next
-    this.next = t
-    this.target = this.fillTarget
-    this.filling = false
-    this.sinceFill = 0
-    this.fieldReady = true
+    return true
   }
 
   /**
    * The way to you from `p` (flat, unit, into `out`): toward the neighbouring square nearest you on the field, of the
    * eight (a corner only if both its sides are open). Null if `p` is not on the field (off the grid, too far, shut off).
+   * With `way`, not to you: to where that leads (wayTo).
    */
-  toward(p: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null {
-    if (!this.fieldReady) return null
+  toward(p: THREE.Vector3, out: THREE.Vector3, way?: NavWay): THREE.Vector3 | null {
+    const dist = way ? way.dist : this.fieldReady ? this.dist : null
+    if (!dist || !this.ready) return null
     const a = this.nodeAt(p.x, p.y, p.z)
     if (a < 0) return null
-    const here = this.dist[a]!
+    const here = dist[a]!
     if (here === UNREACHED) return null
     let best = here
     let bx = 0
@@ -579,7 +640,7 @@ export class NavGrid {
         const nb = this.stepFrom(a, dx, dz)
         if (nb < 0) continue
         // A diagonal step is longer: weighed so a straight one at the same count is taken.
-        const v = this.dist[nb]! + (dx && dz ? 0.4 : 0)
+        const v = dist[nb]! + (dx && dz ? 0.4 : 0)
         if (v < best) {
           best = v
           bx = dx
@@ -750,11 +811,12 @@ export class NavGrid {
   }
 
   /** How many cells it is to you from `p`, on the field (Infinity: not on it). */
-  distanceAt(p: THREE.Vector3): number {
-    if (!this.fieldReady) return Infinity
+  distanceAt(p: THREE.Vector3, way?: NavWay): number {
+    const dist = way ? way.dist : this.fieldReady ? this.dist : null
+    if (!dist || !this.ready) return Infinity
     const a = this.nodeAt(p.x, p.y, p.z)
     if (a < 0) return Infinity
-    const d = this.dist[a]!
+    const d = dist[a]!
     return d === UNREACHED ? Infinity : d
   }
 

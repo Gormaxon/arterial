@@ -78,6 +78,8 @@ export type CutsceneStep =
   | { at: number; press: CutInput; for?: number }
   /** Calls a game-registered action (see CutsceneSystem.onAction), e.g. drawing a weapon. */
   | { at: number; do: string; arg?: unknown }
+  /** The clock stands here until this event is heard: something of the player's own to do in the middle of it (a computer's screen). */
+  | { at: number; wait: string }
 
 export interface CutsceneDef {
   name: string
@@ -145,11 +147,14 @@ export class CutsceneSystem {
   private endPlayer: PlayerSample | null = null
   private readonly held = new Set<CutInput>()
   private readonly edges = new Set<CutInput>()
+  /** The event its clock is standing for, if it is. */
+  private waits: string | null = null
 
   constructor(private readonly events: EventBus) {
     // The tap outlives the bus's own clear() on a level load, so a level only has to
     // name the event; nothing needs re-registering when it is replaced.
     events.tap((name, payload) => {
+      if (name === this.waits) this.waits = null
       if (name.startsWith(PLAY_PREFIX)) this.play(name.slice(PLAY_PREFIX.length), payload)
     })
   }
@@ -179,6 +184,11 @@ export class CutsceneSystem {
     return this.clock
   }
 
+  /** Is it standing still for something the player is to do (a `wait` step)? */
+  get waiting(): boolean {
+    return this.waits !== null
+  }
+
   get skippable(): boolean {
     return this.current?.skippable !== false
   }
@@ -204,6 +214,7 @@ export class CutsceneSystem {
     if (!def || this.current) return false
     this.current = def
     this.clock = 0
+    this.waits = null
     this.lastClock = -1
     this.endPlayer = null
     this.fired.clear()
@@ -230,6 +241,7 @@ export class CutsceneSystem {
     if (!def) return
     this.current = null
     this.clock = 0
+    this.waits = null
     this.endPlayer = null
     this.held.clear()
     this.edges.clear()
@@ -237,11 +249,25 @@ export class CutsceneSystem {
   }
 
   update(dt: number): void {
-    if (!this.current) return
-    this.clock += dt
+    const def = this.current
+    if (!def || this.waits !== null) return
+    const to = this.clock + dt
+    // No further than the next `wait` on the way, which holds it there.
+    let stop = -1
+    const steps = def.steps ?? []
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i]!
+      if ('wait' in s && !this.fired.has(i) && s.at <= to && (stop < 0 || s.at < steps[stop]!.at)) stop = i
+    }
+    const hold = stop < 0 ? null : (steps[stop] as { at: number; wait: string })
+    this.clock = hold ? Math.max(this.clock, hold.at) : to
+    if (hold) {
+      this.fired.add(stop)
+      this.waits = hold.wait
+    }
     this.refreshInputs()
     this.fireDue()
-    if (this.clock >= this.current.duration) this.finish(false)
+    if (!hold && this.clock >= def.duration) this.finish(false)
   }
 
   /** Where the Operator was left when the last cutscene ended (null if it had no player track). */
@@ -405,6 +431,7 @@ export class CutsceneSystem {
     this.fireDue()
     this.current = null
     this.clock = 0
+    this.waits = null
     this.held.clear()
     this.edges.clear()
     this.events.emit('cutscene:ended', { name: def.name, skipped })

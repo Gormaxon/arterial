@@ -34,6 +34,12 @@ export const NAV_CELL = 1
 const KNEE = 0.5
 const STEP = 0.6
 /**
+ * And how far over it where a closed side truly stops is looked for a second time: a big pipe lying on its saddles is
+ * wider at a man's chest than at his knees, and kept clear of it only down there he walked along it with his chest in it
+ * (2026-12-31: the turbines' penstocks in Level 3, the cooling pipes in Level 4).
+ */
+const CHEST = 1.2
+/**
  * Two floors further apart than a step may still be one stair: up to this far, the floor is looked for between them too
  * (CLIMB_PROBES places), and they are joined if it climbs a step at a time. (Asked only at the squares' middles, a stair
  * at 0.55 a metre in 0.18 risers rose three risers across one pair and four, 0.72, across the next: cut there, and with
@@ -88,6 +94,8 @@ export class NavWay {
 export class NavGrid {
   minX = 0
   minZ = 0
+  /** The lowest the level is built (its height, metres). */
+  bottom = -Infinity
   nx = 0
   nz = 0
   /** Squares in the grid (nx * nz). A floor is a node: layer * cells + square. */
@@ -244,12 +252,14 @@ export class NavGrid {
     // there are rays cast for walls. Most of a level is open floor.
     const LEVEL = 1
     const ABOVE = 2
+    const AT_CHEST = 4
     const stands = new Uint8Array(nodes)
     columns.standing((c, low, high) => {
       for (let l = 0; l < count[c]!; l++) {
-        const knee = floor[l * cells + c]! + KNEE
+        const f = floor[l * cells + c]!
+        const knee = f + KNEE
         if (high < knee || low > knee + CLIMB) continue
-        stands[l * cells + c]! |= low <= knee ? LEVEL | ABOVE : ABOVE
+        stands[l * cells + c]! |= (low <= knee ? LEVEL | ABOVE : ABOVE) | (low <= f + CHEST && high >= f + CHEST ? AT_CHEST : 0)
       }
     })
     yield
@@ -312,20 +322,26 @@ export class NavGrid {
       }
       if (flat) side[n]! |= 4
     }
-    // Where each floor's closed sides truly stop: one ray from its middle at the knee, out half a cell, each way it
-    // cannot be crossed (only those: a square's edges, a fraction of the grid).
+    // Where each floor's closed sides truly stop: a ray from its middle at the knee, and one at the chest where something
+    // stands there too, out half a cell, each way it cannot be crossed (only those: a square's edges, a fraction of the
+    // grid); the nearer of the two.
     const wall = new Float32Array(nodes * 4).fill(NaN)
     for (let z = 0; z < nz; z++) {
       for (let x = 0; x < nx; x++) {
         const c = z * nx + x
         for (let l = 0; l < count[c]!; l++) {
           const n = l * cells + c
-          if (!(stands[n]! & LEVEL)) continue
+          const st = stands[n]!
+          if (!(st & (LEVEL | AT_CHEST))) continue
           for (let w = 0; w < 4; w++) {
             if (link[n * 4 + w]! >= 0) continue
             const dx = w === PX ? 1 : w === NX ? -1 : 0
             const dz = w === PZ ? 1 : w === NZ ? -1 : 0
-            if (collision.meets(b.min.x + (x + 0.5) * NAV_CELL, floor[n]! + KNEE, b.min.z + (z + 0.5) * NAV_CELL, dx, 0, dz, NAV_CELL * 0.5, THREE.DoubleSide)) wall[n * 4 + w] = met.distance
+            const mx = b.min.x + (x + 0.5) * NAV_CELL
+            const mz = b.min.z + (z + 0.5) * NAV_CELL
+            let out = NAV_CELL * 0.5
+            if (st & LEVEL && collision.meets(mx, floor[n]! + KNEE, mz, dx, 0, dz, out, THREE.DoubleSide)) wall[n * 4 + w] = out = met.distance
+            if (st & AT_CHEST && collision.meets(mx, floor[n]! + CHEST, mz, dx, 0, dz, out, THREE.DoubleSide)) wall[n * 4 + w] = met.distance
           }
         }
       }
@@ -333,6 +349,7 @@ export class NavGrid {
     }
     this.minX = b.min.x
     this.minZ = b.min.z
+    this.bottom = b.min.y
     this.nx = nx
     this.nz = nz
     this.cells = cells

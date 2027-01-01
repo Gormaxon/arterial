@@ -75,6 +75,9 @@ export class TriggerVolume extends Entity {
    * (Level 2's radar emitters shot out sounding the alarm: its objective done, `mission:exfil`). Armed and `once` as any.
    */
   on = ''
+  /** So many seconds after it, by the level's own clock (Level 8: the trains brought in once the last of them is down). */
+  wait = 0
+  private due = -1
 
   private inside = false
   private spent = false
@@ -96,6 +99,7 @@ export class TriggerVolume extends Entity {
     this.interact = str(def.props, 'interact', '')
     this.armOn = str(def.props, 'armOn', '').trim()
     this.on = str(def.props, 'on', '').trim()
+    this.wait = Math.max(0, num(def.props, 'wait', 0))
     this.armed = !this.armOn
   }
 
@@ -105,8 +109,9 @@ export class TriggerVolume extends Entity {
     if (this.on) {
       this.unon = this.world.events.on(this.on, () => {
         if (this.spent || !this.armed) return
-        this.world.events.emit(this.eventName, { trigger: this, event: this.eventName } satisfies TriggerEvent)
         if (this.once) this.spent = true
+        if (this.wait > 0) this.due = this.wait
+        else this.world.events.emit(this.eventName, { trigger: this, event: this.eventName } satisfies TriggerEvent)
       })
     }
   }
@@ -143,7 +148,8 @@ export class TriggerVolume extends Entity {
     return [...(this.on ? [this.on] : []), ...(this.armOn ? [this.armOn] : [])]
   }
 
-  override onUpdate(_dt: number): void {
+  override onUpdate(dt: number): void {
+    if (this.due > 0 && (this.due -= dt) <= 0) this.world.events.emit(this.eventName, { trigger: this, event: this.eventName } satisfies TriggerEvent)
     if (this.spent || !this.armed || this.on) return
     // Rebuilt every tick from the live position — six additions. Computed once at
     // spawn, a trigger moved in build mode kept firing at the spot it used to be.
@@ -178,11 +184,13 @@ export class TriggerVolume extends Entity {
   /** For a checkpoint (engine/checkpoints.ts): spent stays spent, and you inside it (as you are, at one) does not walk in again. */
   override saveState(): unknown {
     const armed = this.armOn !== '' && this.armed
-    return this.inside || this.spent || armed ? { inside: this.inside, spent: this.spent, ...(armed ? { armed } : {}) } : undefined
+    const due = this.due > 0 ? { due: this.due } : {}
+    return this.inside || this.spent || armed || this.due > 0 ? { inside: this.inside, spent: this.spent, ...(armed ? { armed } : {}), ...due } : undefined
   }
 
   override loadState(state: unknown): void {
-    const s = state as { inside?: unknown; spent?: unknown; armed?: unknown } | null
+    const s = state as { inside?: unknown; spent?: unknown; armed?: unknown; due?: unknown } | null
+    this.due = typeof s?.due === 'number' ? s.due : -1
     this.inside = s?.inside === true
     this.spent = s?.spent === true
     if (this.armOn) this.armed = s?.armed === true
@@ -197,6 +205,7 @@ export class TriggerVolume extends Entity {
     if (this.interact) props.interact = this.interact
     if (this.armOn) props.armOn = this.armOn
     if (this.on) props.on = this.on
+    if (this.wait) props.wait = this.wait
     return props
   }
 }
